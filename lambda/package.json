@@ -4,7 +4,9 @@
   "description": "REST API Lambda functions for Vidrom admin and management portals",
   "main": "handler.js",
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1131.0",
     "@aws-sdk/client-secrets-manager": "^3.922.0",
+    "@aws-sdk/lib-dynamodb": "^3.1131.0",
     "google-auth-library": "^10.0.0",
     "pg": "^8.20.0"
   },

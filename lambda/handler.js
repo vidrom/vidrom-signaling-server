@@ -225,6 +225,29 @@ exports.handler = async (event) => {
         return json(200, await adminRoutes.listClientErrors(queryParams), requestOrigin);
       }
 
+      // --- WhatsApp Assistant Inbox ---
+      if (method === 'GET' && path === '/api/admin/whatsapp-messages') {
+        return json(200, await adminRoutes.listWhatsAppMessages(queryParams), requestOrigin);
+      }
+
+      // --- WhatsApp Knowledge Base ---
+      if (method === 'GET' && path === '/api/admin/knowledge-entries') {
+        return json(200, await adminRoutes.listKnowledgeEntries(queryParams), requestOrigin);
+      }
+      if (method === 'POST' && path === '/api/admin/knowledge-entries') {
+        return json(200, await adminRoutes.createKnowledgeEntry(body, adminUser), requestOrigin);
+      }
+      if (method === 'POST' && path === '/api/admin/knowledge-entries/preview') {
+        return json(200, await adminRoutes.previewKnowledgeAnswer(body), requestOrigin);
+      }
+      const knowledgeEntryMatch = path.match(/^\/api\/admin\/knowledge-entries\/([^/]+)$/);
+      if (knowledgeEntryMatch && method === 'PUT') {
+        return json(200, await adminRoutes.updateKnowledgeEntry(knowledgeEntryMatch[1], body, adminUser), requestOrigin);
+      }
+      if (knowledgeEntryMatch && method === 'DELETE') {
+        return json(200, await adminRoutes.deleteKnowledgeEntry(knowledgeEntryMatch[1]), requestOrigin);
+      }
+
       // --- Global Settings ---
       if (method === 'GET' && path === '/api/admin/settings') {
         return json(200, await adminRoutes.listSettings(), requestOrigin);

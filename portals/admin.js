@@ -6,9 +6,11 @@ let userName = null;
 let userPicture = null;
 let cachedBuildings = [];
 let cachedUsers = [];
+let cachedKnowledgeEntries = [];
 
 window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', handleClick);
+  document.addEventListener('change', handleChange);
   document.getElementById('aptBldgSelect').addEventListener('change', loadApartmentsSection);
   document.getElementById('devBldgSelect').addEventListener('change', loadDevices);
   document.getElementById('editModal').addEventListener('click', (event) => {
@@ -140,6 +142,24 @@ function handleClick(event) {
     case 'load-client-errors':
       loadClientErrors();
       break;
+    case 'load-whatsapp-inbox':
+      loadWhatsAppInbox();
+      break;
+    case 'load-knowledge-base':
+      loadKnowledgeBase();
+      break;
+    case 'create-knowledge-entry':
+      createKnowledgeEntry();
+      break;
+    case 'edit-knowledge-entry':
+      editKnowledgeEntry(actionTarget.dataset.entryId);
+      break;
+    case 'delete-knowledge-entry':
+      deleteKnowledgeEntry(actionTarget.dataset.entryId);
+      break;
+    case 'preview-knowledge-answer':
+      previewKnowledgeAnswer();
+      break;
     case 'show-error-detail':
       showErrorDetail(actionTarget.dataset.errorId);
       break;
@@ -160,6 +180,18 @@ function handleClick(event) {
       break;
     default:
       break;
+  }
+}
+
+function handleChange(event) {
+  if (!event.target.matches('[data-kb-system]') || !event.target.checked) return;
+  const container = event.target.closest('.kb-options');
+  if (!container) return;
+  const checkboxes = container.querySelectorAll('[data-kb-system]');
+  for (const checkbox of checkboxes) {
+    if (checkbox !== event.target && (event.target.value === 'all' || checkbox.value === 'all')) {
+      checkbox.checked = false;
+    }
   }
 }
 
@@ -304,6 +336,8 @@ async function loadAll() {
   loadNotifications();
   loadAuditLogs();
   loadClientErrors();
+  loadWhatsAppInbox();
+  loadKnowledgeBase();
   loadSettings();
   loadDeviceHealthSummary();
   loadDeliveryHealth();
@@ -843,6 +877,169 @@ function showErrorDetail(id) {
   if (clientError.intercom_id) detail += `<div class="form-group"><label>Intercom ID</label><div>${esc(clientError.intercom_id)}</div></div>`;
   detail += `<div class="form-group"><label>Time</label><div>${fmtDateTime(clientError.created_at)}</div></div>`;
   openModal('Error Detail', detail, () => closeModal());
+}
+
+function formatWhatsAppSender(sender) {
+  if (!sender) return 'Unknown sender';
+  const digits = String(sender).replace(/\D/g, '');
+  return digits ? `+${digits}` : String(sender);
+}
+
+function formatWhatsAppSource(source) {
+  if (typeof source === 'string') return source;
+  if (source && typeof source === 'object') {
+    return source.name || source.source || source.file || JSON.stringify(source);
+  }
+  return String(source || 'Unknown source');
+}
+
+async function loadWhatsAppInbox() {
+  const container = document.getElementById('whatsappInbox');
+  container.innerHTML = '<div class="empty-state"><span class="spinner"></span>Loading conversations…</div>';
+
+  const params = new URLSearchParams({ limit: '100' });
+  const search = document.getElementById('whatsappSearch').value.trim();
+  const status = document.getElementById('whatsappStatus').value;
+  if (search) params.set('search', search);
+  if (status) params.set('status', status);
+
+  const data = await apiCall(`/api/admin/whatsapp-messages?${params}`);
+  if (!data) {
+    container.innerHTML = '<div class="empty-state">Failed to load WhatsApp messages.</div>';
+    return;
+  }
+
+  const messages = data.messages || [];
+  if (messages.length === 0) {
+    container.innerHTML = '<div class="empty-state">No WhatsApp messages match these filters.</div>';
+    return;
+  }
+
+  const errorCount = messages.filter((message) => message.status === 'error').length;
+  let html = `<div class="inbox-summary"><span>${messages.length} message${messages.length === 1 ? '' : 's'}</span><span>${errorCount} error${errorCount === 1 ? '' : 's'}</span>${data.hasMore ? '<span>Showing the newest matching results</span>' : ''}</div><div class="inbox-list">`;
+  for (const message of messages) {
+    const sources = (message.sources || []).map((source) => `<span class="source-chip">${esc(formatWhatsAppSource(source))}</span>`).join('');
+    html += `<article class="inbox-message">
+      <div class="inbox-message-head">
+        <div><span class="inbox-sender">${esc(formatWhatsAppSender(message.sender))}</span> <span class="status-badge status-${esc(message.status)}">${esc(message.status)}</span></div>
+        <div class="inbox-time">${fmtDateTime(message.createdAt)}</div>
+      </div>
+      <div class="inbox-exchange">
+        <div class="inbox-label">Customer</div><div class="inbox-text">${esc(message.question || 'No text received')}</div>
+        <div class="inbox-label">Assistant</div><div class="inbox-text">${esc(message.answer || 'No answer recorded')}</div>
+        ${sources ? `<div class="inbox-label">Sources</div><div class="inbox-sources">${sources}</div>` : ''}
+        ${message.error ? `<div class="inbox-label">Error</div><div class="inbox-error">${esc(message.error)}</div>` : ''}
+      </div>
+    </article>`;
+  }
+  html += '</div>';
+  container.innerHTML = html;
+}
+
+function selectedKnowledgeSystems(container = document) {
+  return Array.from(container.querySelectorAll('[data-kb-system]:checked')).map((checkbox) => checkbox.value);
+}
+
+function knowledgeKeywords(value) {
+  return String(value || '').split(',').map((keyword) => keyword.trim()).filter(Boolean);
+}
+
+async function createKnowledgeEntry() {
+  const body = {
+    question: document.getElementById('kbQuestion').value,
+    answer: document.getElementById('kbAnswer').value,
+    systems: selectedKnowledgeSystems(),
+    keywords: knowledgeKeywords(document.getElementById('kbKeywords').value),
+    language: document.getElementById('kbLanguage').value,
+    status: document.getElementById('kbStatus').value,
+  };
+  const result = await apiPost('/api/admin/knowledge-entries', body);
+  if (!result) return;
+  document.getElementById('kbQuestion').value = '';
+  document.getElementById('kbAnswer').value = '';
+  document.getElementById('kbKeywords').value = '';
+  document.getElementById('kbStatus').value = 'draft';
+  loadKnowledgeBase();
+}
+
+async function loadKnowledgeBase() {
+  const container = document.getElementById('knowledgeBaseList');
+  container.innerHTML = '<div class="empty-state"><span class="spinner"></span>Loading answers…</div>';
+  const params = new URLSearchParams();
+  const search = document.getElementById('kbSearch').value.trim();
+  const status = document.getElementById('kbFilterStatus').value;
+  const system = document.getElementById('kbFilterSystem').value;
+  if (search) params.set('search', search);
+  if (status) params.set('status', status);
+  if (system) params.set('system', system);
+  const queryString = params.toString();
+  const data = await apiCall(`/api/admin/knowledge-entries${queryString ? `?${queryString}` : ''}`);
+  if (!data) {
+    container.innerHTML = '<div class="empty-state">Failed to load Knowledge Base entries.</div>';
+    return;
+  }
+  cachedKnowledgeEntries = data.entries || [];
+  if (cachedKnowledgeEntries.length === 0) {
+    container.innerHTML = '<div class="empty-state">No Knowledge Base entries match these filters.</div>';
+    return;
+  }
+  let html = '<div class="kb-list">';
+  for (const entry of cachedKnowledgeEntries) {
+    const systems = (entry.systems || []).map((systemName) => `<span class="source-chip">${esc(systemName === 'all' ? 'All systems' : systemName.toUpperCase())}</span>`).join('');
+    const keywords = (entry.keywords || []).map((keyword) => `<span class="source-chip">${esc(keyword)}</span>`).join('');
+    html += `<article class="kb-entry"><div><div class="kb-question">${esc(entry.question)}</div><div class="kb-answer">${esc(entry.answer)}</div><div class="kb-meta">${systems}${keywords}</div></div><div class="kb-side"><span class="status-badge status-${esc(entry.status)}">${esc(entry.status)}</span><div>Language: ${esc(entry.language)}</div><div>Updated: ${fmtDateTime(entry.updatedAt)}</div><div>By: ${esc(entry.updatedBy || '—')}</div></div><div class="inline-actions"><button class="btn btn-outline btn-small" data-action="edit-knowledge-entry" data-entry-id="${esc(entry.id)}">Edit</button><button class="btn btn-danger btn-small" data-action="delete-knowledge-entry" data-entry-id="${esc(entry.id)}">Delete</button></div></article>`;
+  }
+  html += '</div>';
+  container.innerHTML = html;
+}
+
+function knowledgeSystemOptions(selectedSystems) {
+  const labels = [['all', 'All systems'], ['dv91', 'DV91'], ['dv93', 'DV93'], ['dv95', 'DV95'], ['dvt100', 'DVT100'], ['dvt102', 'DVT102'], ['dvt104', 'DVT104']];
+  return labels.map(([value, label]) => `<label><input type="checkbox" value="${value}" data-kb-system ${selectedSystems.includes(value) ? 'checked' : ''} /> ${label}</label>`).join('');
+}
+
+function editKnowledgeEntry(id) {
+  const entry = cachedKnowledgeEntries.find((item) => item.id === id);
+  if (!entry) return;
+  const body = `<div class="form-group"><label>Customer question</label><textarea id="editKbQuestion" maxlength="1000" style="width:100%;min-height:90px;">${esc(entry.question)}</textarea></div><div class="form-group"><label>Approved answer</label><textarea id="editKbAnswer" maxlength="4000" style="width:100%;min-height:120px;">${esc(entry.answer)}</textarea></div><div class="form-group"><label>Intercom systems</label><div id="editKbSystems" class="kb-options">${knowledgeSystemOptions(entry.systems || [])}</div></div><div class="form-group"><label>Keywords</label><input id="editKbKeywords" value="${esc((entry.keywords || []).join(', '))}" /></div><div class="form-group"><label>Language</label><select id="editKbLanguage"><option value="auto" ${entry.language === 'auto' ? 'selected' : ''}>Auto</option><option value="en" ${entry.language === 'en' ? 'selected' : ''}>English</option><option value="he" ${entry.language === 'he' ? 'selected' : ''}>Hebrew</option></select></div><div class="form-group"><label>Status</label><select id="editKbStatus"><option value="draft" ${entry.status === 'draft' ? 'selected' : ''}>Draft</option><option value="published" ${entry.status === 'published' ? 'selected' : ''}>Published</option><option value="disabled" ${entry.status === 'disabled' ? 'selected' : ''}>Disabled</option></select></div>`;
+  openModal('Edit Knowledge Base Answer', body, async () => {
+    const result = await apiPut(`/api/admin/knowledge-entries/${encodeURIComponent(id)}`, {
+      question: document.getElementById('editKbQuestion').value,
+      answer: document.getElementById('editKbAnswer').value,
+      systems: selectedKnowledgeSystems(document.getElementById('editKbSystems')),
+      keywords: knowledgeKeywords(document.getElementById('editKbKeywords').value),
+      language: document.getElementById('editKbLanguage').value,
+      status: document.getElementById('editKbStatus').value,
+    });
+    if (!result) return;
+    closeModal();
+    loadKnowledgeBase();
+  });
+}
+
+async function deleteKnowledgeEntry(id) {
+  if (!confirm('Delete this Knowledge Base answer?')) return;
+  const result = await apiDelete(`/api/admin/knowledge-entries/${encodeURIComponent(id)}`);
+  if (result) loadKnowledgeBase();
+}
+
+async function previewKnowledgeAnswer() {
+  const container = document.getElementById('kbPreviewResult');
+  const question = document.getElementById('kbPreviewQuestion').value.trim();
+  const system = document.getElementById('kbPreviewSystem').value;
+  if (!question) {
+    container.textContent = 'Enter a question to preview.';
+    return;
+  }
+  container.innerHTML = '<span class="spinner"></span>Checking published answers…';
+  const result = await apiPost('/api/admin/knowledge-entries/preview', { question, system: system || null });
+  if (!result) {
+    container.textContent = 'Preview failed.';
+    return;
+  }
+  container.innerHTML = result.matched
+    ? `<strong>Matched:</strong> ${esc(result.answer)}<br><span style="color:#636e72;font-size:12px;">Entry: ${esc(result.question)}</span>`
+    : '<span style="color:#636e72;">No published Knowledge Base answer matched. The assistant will use the document library.</span>';
 }
 
 async function loadSettings() {

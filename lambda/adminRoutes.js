@@ -1,6 +1,8 @@
 // Admin API routes — full CRUD for system administrators
 const { query } = require('./db');
 const { hashDoorCode, normalizeDoorCode } = require('./doorCode');
+const knowledgeBase = require('./knowledgeBase');
+const { listWhatsAppMessages } = require('./whatsappInbox');
 
 // ═══════════════════════════════════════════════════════════
 // Buildings
@@ -538,6 +540,12 @@ module.exports = {
   listNotifications, createNotification, deleteNotification,
   listAuditLogs,
   listClientErrors,
+  listWhatsAppMessages,
+  listKnowledgeEntries: knowledgeBase.listKnowledgeEntries,
+  createKnowledgeEntry: knowledgeBase.createKnowledgeEntry,
+  updateKnowledgeEntry: knowledgeBase.updateKnowledgeEntry,
+  deleteKnowledgeEntry: knowledgeBase.deleteKnowledgeEntry,
+  previewKnowledgeAnswer: knowledgeBase.previewKnowledgeAnswer,
   listSettings, updateSetting,
   getSystemDeliveryHealth,
   getSystemDeviceHealthSummary,

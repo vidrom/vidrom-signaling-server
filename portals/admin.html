@@ -68,6 +68,53 @@
     .modal .form-group input, .modal .form-group select { width: 100%; }
     .modal-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 20px; }
     .inline-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    .inbox-toolbar { display: grid; grid-template-columns: minmax(220px, 1fr) 180px auto; gap: 12px; align-items: end; margin-bottom: 20px; }
+    .inbox-toolbar .form-group input, .inbox-toolbar .form-group select { width: 100%; min-width: 0; }
+    .inbox-summary { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; color: #636e72; font-size: 13px; }
+    .inbox-list { border-top: 1px solid #dfe6e9; }
+    .inbox-message { padding: 18px 4px; border-bottom: 1px solid #dfe6e9; }
+    .inbox-message-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+    .inbox-sender { font-weight: 600; color: #1f3a5f; }
+    .inbox-time { color: #747d8c; font-size: 12px; white-space: nowrap; }
+    .inbox-exchange { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 12px; line-height: 1.5; }
+    .inbox-label { color: #747d8c; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+    .inbox-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .inbox-error { color: #a61b1b; background: #fff1f0; border-left: 3px solid #d63031; padding: 8px 10px; }
+    .inbox-sources { display: flex; gap: 6px; flex-wrap: wrap; }
+    .source-chip { background: #eef3f8; color: #38516d; padding: 3px 8px; border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
+    .status-answered { background: #d7f5e8; color: #176b4a; }
+    .status-awaiting-system { background: #dbeafe; color: #1e4f8a; }
+    .status-processing { background: #fff3cd; color: #785b00; }
+    .status-error { background: #f8d7da; color: #842029; }
+    .status-not-found, .status-unsupported { background: #e9ecef; color: #495057; }
+    .kb-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 20px; }
+    .kb-editor .form-group input, .kb-editor .form-group textarea, .kb-editor .form-group select { width: 100%; min-width: 0; }
+    .kb-editor textarea { min-height: 110px; resize: vertical; }
+    .kb-span { grid-column: 1 / -1; }
+    .kb-options { display: flex; gap: 12px 18px; flex-wrap: wrap; padding: 8px 0; }
+    .kb-options label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #2d3436; }
+    .kb-toolbar { display: grid; grid-template-columns: minmax(220px, 1fr) 150px 150px auto; gap: 12px; align-items: end; margin: 24px 0 16px; padding-top: 20px; border-top: 1px solid #dfe6e9; }
+    .kb-toolbar .form-group input, .kb-toolbar .form-group select { width: 100%; min-width: 0; }
+    .kb-list { border-top: 1px solid #dfe6e9; }
+    .kb-entry { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 14px; padding: 18px 4px; border-bottom: 1px solid #dfe6e9; align-items: start; }
+    .kb-question { font-weight: 600; color: #1f3a5f; margin-bottom: 6px; }
+    .kb-answer { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .kb-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    .kb-side { color: #636e72; font-size: 12px; line-height: 1.6; }
+    .kb-preview { display: grid; grid-template-columns: minmax(220px, 1fr) 160px auto; gap: 12px; align-items: end; padding: 16px; background: #f5f8fb; border-left: 3px solid #1f3a5f; margin-bottom: 20px; }
+    .kb-preview .form-group input, .kb-preview .form-group select { width: 100%; min-width: 0; }
+    .kb-preview-result { grid-column: 1 / -1; line-height: 1.5; }
+    .status-draft { background: #fff3cd; color: #785b00; }
+    .status-published { background: #d7f5e8; color: #176b4a; }
+    .status-disabled { background: #e9ecef; color: #495057; }
+    @media (max-width: 680px) {
+      .inbox-toolbar { grid-template-columns: 1fr; }
+      .inbox-message-head { flex-direction: column; gap: 6px; }
+      .inbox-exchange { grid-template-columns: 1fr; }
+      .inbox-label { margin-top: 4px; }
+      .kb-editor, .kb-toolbar, .kb-preview, .kb-entry { grid-template-columns: 1fr; }
+      .kb-span, .kb-preview-result { grid-column: 1; }
+    }
     code { background: #f1f2f6; padding: 2px 6px; border-radius: 4px; }
   </style>
 </head>
@@ -98,6 +145,8 @@
         <button class="nav-tab" data-action="show-section" data-section-name="notifications">Notifications</button>
         <button class="nav-tab" data-action="show-section" data-section-name="audit">Audit Logs</button>
         <button class="nav-tab" data-action="show-section" data-section-name="errors">Client Errors</button>
+        <button class="nav-tab" data-action="show-section" data-section-name="whatsapp-inbox">WhatsApp Inbox</button>
+        <button class="nav-tab" data-action="show-section" data-section-name="knowledge-base">Knowledge Base</button>
         <button class="nav-tab" data-action="show-section" data-section-name="device-health">Device Health</button>
         <button class="nav-tab" data-action="show-section" data-section-name="delivery-health">Delivery Health</button>
         <button class="nav-tab" data-action="show-section" data-section-name="settings">Settings</button>
@@ -110,6 +159,8 @@
       <div id="sec-notifications" class="section"><div class="card"><h2>Notifications <button class="refresh-btn" data-action="load-notifications">&#x21bb; Refresh</button></h2><div class="form-row"><div class="form-group"><label>Building</label><select id="notifBldgSelect"></select></div><div class="form-group"><label>Message</label><input id="notifText" placeholder="Notification text" style="min-width:300px;" /></div><button class="btn btn-primary" data-action="create-notification">Send</button></div><div id="notificationsTable"></div></div></div>
       <div id="sec-audit" class="section"><div class="card"><h2>Audit Logs <button class="refresh-btn" data-action="load-audit-logs">&#x21bb; Refresh</button></h2><div class="form-row"><div class="form-group"><label>Event Type</label><select id="auditType"><option value="">All</option><option>call-initiated</option><option>call-accepted</option><option>call-rejected</option><option>call-ended</option><option>call-unanswered</option><option>door-open</option><option>access-code-success</option><option>access-code-failure</option><option>watch-camera-started</option></select></div><div class="form-group"><label>Building</label><select id="auditBldg"><option value="">All</option></select></div><button class="btn btn-outline" data-action="load-audit-logs">Filter</button></div><div id="auditTable"></div></div></div>
       <div id="sec-errors" class="section"><div class="card"><h2>Client Errors <button class="refresh-btn" data-action="load-client-errors">&#x21bb; Refresh</button></h2><div class="form-row"><div class="form-group"><label>App</label><select id="errApp"><option value="">All</option><option value="home">Home</option><option value="intercom">Intercom</option></select></div><div class="form-group"><label>Building</label><select id="errBldg"><option value="">All</option></select></div><button class="btn btn-outline" data-action="load-client-errors">Filter</button></div><div id="errorsTable"></div></div></div>
+      <div id="sec-whatsapp-inbox" class="section"><div class="card"><h2>WhatsApp Assistant Inbox <button class="refresh-btn" data-action="load-whatsapp-inbox">&#x21bb; Refresh</button></h2><div class="inbox-toolbar"><div class="form-group"><label>Search conversations</label><input id="whatsappSearch" type="search" placeholder="Phone number, question, answer, or source" /></div><div class="form-group"><label>Status</label><select id="whatsappStatus"><option value="">All statuses</option><option value="answered">Answered</option><option value="awaiting-system">Awaiting system</option><option value="processing">Processing</option><option value="not-found">No source found</option><option value="unsupported">Unsupported</option><option value="error">Error</option></select></div><button class="btn btn-primary" data-action="load-whatsapp-inbox">Apply filters</button></div><div id="whatsappInbox"><div class="empty-state">Loading…</div></div></div></div>
+      <div id="sec-knowledge-base" class="section"><div class="card"><h2>WhatsApp Knowledge Base <button class="refresh-btn" data-action="load-knowledge-base">&#x21bb; Refresh</button></h2><div class="kb-editor"><div class="form-group"><label>Customer question</label><textarea id="kbQuestion" maxlength="1000" placeholder="How do I reset the panel?"></textarea></div><div class="form-group"><label>Approved answer</label><textarea id="kbAnswer" maxlength="4000" placeholder="Enter the exact answer customers should receive"></textarea></div><div class="form-group kb-span"><label>Intercom systems</label><div class="kb-options"><label><input type="checkbox" name="kbSystem" value="all" data-kb-system checked /> All systems</label><label><input type="checkbox" name="kbSystem" value="dv91" data-kb-system /> DV91</label><label><input type="checkbox" name="kbSystem" value="dv93" data-kb-system /> DV93</label><label><input type="checkbox" name="kbSystem" value="dv95" data-kb-system /> DV95</label><label><input type="checkbox" name="kbSystem" value="dvt100" data-kb-system /> DVT100</label><label><input type="checkbox" name="kbSystem" value="dvt102" data-kb-system /> DVT102</label><label><input type="checkbox" name="kbSystem" value="dvt104" data-kb-system /> DVT104</label></div></div><div class="form-group"><label>Keywords</label><input id="kbKeywords" placeholder="reset, restart, settings" /></div><div class="form-group"><label>Language</label><select id="kbLanguage"><option value="auto">Auto</option><option value="en">English</option><option value="he">Hebrew</option></select></div><div class="form-group"><label>Initial status</label><select id="kbStatus"><option value="draft">Draft</option><option value="published">Published</option></select></div><button class="btn btn-primary" data-action="create-knowledge-entry">Add answer</button></div><div class="kb-preview"><div class="form-group"><label>Preview customer question</label><input id="kbPreviewQuestion" placeholder="Test a published answer" /></div><div class="form-group"><label>System</label><select id="kbPreviewSystem"><option value="">Not specified</option><option value="dv91">DV91</option><option value="dv93">DV93</option><option value="dv95">DV95</option><option value="dvt100">DVT100</option><option value="dvt102">DVT102</option><option value="dvt104">DVT104</option></select></div><button class="btn btn-outline" data-action="preview-knowledge-answer">Preview</button><div id="kbPreviewResult" class="kb-preview-result"></div></div><div class="kb-toolbar"><div class="form-group"><label>Search entries</label><input id="kbSearch" type="search" placeholder="Question, answer, or keyword" /></div><div class="form-group"><label>Status</label><select id="kbFilterStatus"><option value="">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="disabled">Disabled</option></select></div><div class="form-group"><label>System</label><select id="kbFilterSystem"><option value="">All systems</option><option value="dv91">DV91</option><option value="dv93">DV93</option><option value="dv95">DV95</option><option value="dvt100">DVT100</option><option value="dvt102">DVT102</option><option value="dvt104">DVT104</option></select></div><button class="btn btn-outline" data-action="load-knowledge-base">Apply filters</button></div><div id="knowledgeBaseList"><div class="empty-state">Loading…</div></div></div></div>
       <div id="sec-device-health" class="section"><div class="card"><h2>System Device Health <button class="refresh-btn" data-action="load-device-health-summary">&#x21bb; Refresh</button></h2><div id="deviceHealthSummaryContent"><div class="empty-state">Loading…</div></div></div></div>
       <div id="sec-delivery-health" class="section"><div class="card"><h2>System Delivery Health <button class="refresh-btn" data-action="load-delivery-health">&#x21bb; Refresh</button></h2><div id="deliveryHealthContent"><div class="empty-state">Loading…</div></div></div></div>
       <div id="sec-settings" class="section"><div class="card"><h2>Global Settings</h2><div id="settingsTable"></div></div></div>

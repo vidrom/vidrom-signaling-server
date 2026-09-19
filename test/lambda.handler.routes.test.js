@@ -134,6 +134,113 @@ test('lambda handler forwards management delivery-health query parameters and bu
   });
 });
 
+test('lambda handler forwards WhatsApp inbox filters after admin authentication', async () => {
+  let receivedQueryParams = null;
+
+  const { handler } = loadHandler({
+    verifyAdminTokenImpl() {
+      return { email: 'admin@example.com', userId: 'admin-1' };
+    },
+    adminRoutes: {
+      async listWhatsAppMessages(queryParams) {
+        receivedQueryParams = queryParams;
+        return { messages: [], hasMore: false };
+      },
+    },
+  });
+
+  const response = await handler(createEvent({
+    path: '/api/admin/whatsapp-messages',
+    queryStringParameters: { status: 'answered', search: '97253' },
+  }));
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(receivedQueryParams, { status: 'answered', search: '97253' });
+  assert.deepEqual(JSON.parse(response.body), { messages: [], hasMore: false });
+});
+
+test('lambda handler forwards Knowledge Base CRUD with the authenticated admin', async () => {
+  const calls = [];
+  const adminUser = { email: 'admin@example.com', userId: 'admin-1' };
+  const { handler } = loadHandler({
+    verifyAdminTokenImpl() {
+      return adminUser;
+    },
+    adminRoutes: {
+      async createKnowledgeEntry(body, operator) {
+        calls.push(['create', body, operator]);
+        return { id: 'entry-1', ...body };
+      },
+      async updateKnowledgeEntry(id, body, operator) {
+        calls.push(['update', id, body, operator]);
+        return { id, ...body };
+      },
+      async deleteKnowledgeEntry(id) {
+        calls.push(['delete', id]);
+        return { success: true };
+      },
+    },
+  });
+
+  const createResponse = await handler(createEvent({
+    method: 'POST',
+    path: '/api/admin/knowledge-entries',
+    body: JSON.stringify({ question: 'How?', answer: 'Like this.' }),
+  }));
+  const updateResponse = await handler(createEvent({
+    method: 'PUT',
+    path: '/api/admin/knowledge-entries/entry-1',
+    body: JSON.stringify({ status: 'published' }),
+  }));
+  const deleteResponse = await handler(createEvent({
+    method: 'DELETE',
+    path: '/api/admin/knowledge-entries/entry-1',
+  }));
+
+  assert.equal(createResponse.statusCode, 200);
+  assert.equal(updateResponse.statusCode, 200);
+  assert.equal(deleteResponse.statusCode, 200);
+  assert.deepEqual(calls, [
+    ['create', { question: 'How?', answer: 'Like this.' }, adminUser],
+    ['update', 'entry-1', { status: 'published' }, adminUser],
+    ['delete', 'entry-1'],
+  ]);
+});
+
+test('lambda handler forwards Knowledge Base list filters and preview input', async () => {
+  const calls = [];
+  const { handler } = loadHandler({
+    verifyAdminTokenImpl() {
+      return { email: 'admin@example.com', userId: 'admin-1' };
+    },
+    adminRoutes: {
+      async listKnowledgeEntries(queryParams) {
+        calls.push(['list', queryParams]);
+        return { entries: [] };
+      },
+      async previewKnowledgeAnswer(body) {
+        calls.push(['preview', body]);
+        return { matched: false };
+      },
+    },
+  });
+
+  await handler(createEvent({
+    path: '/api/admin/knowledge-entries',
+    queryStringParameters: { status: 'draft', search: 'reset' },
+  }));
+  await handler(createEvent({
+    method: 'POST',
+    path: '/api/admin/knowledge-entries/preview',
+    body: JSON.stringify({ question: 'How do I reset?', system: 'dv93' }),
+  }));
+
+  assert.deepEqual(calls, [
+    ['list', { status: 'draft', search: 'reset' }],
+    ['preview', { question: 'How do I reset?', system: 'dv93' }],
+  ]);
+});
+
 test('lambda handler forwards management device creation bodies with assigned building scope', async () => {
   let receivedBuildingIds = null;
   let receivedBody = null;
