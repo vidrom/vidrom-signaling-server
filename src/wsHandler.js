@@ -241,31 +241,44 @@ function handleConnection(ws) {
             ws.close();
             return;
           }
+          // The intercom clears its saved token on 'Invalid token' and
+          // 'Device revoked or not found', so only send those for real auth
+          // failures. Lookup errors are transient and must not deprovision it.
+          let decoded;
           try {
-            const decoded = verifyToken(message.token);
+            decoded = verifyToken(message.token);
             if (decoded.role !== 'intercom') {
               throw new Error('Invalid device token role');
             }
-            const device = await getDevice(decoded.deviceId);
-            if (!device || device.status !== 'active' || device.buildingId !== decoded.buildingId) {
-              console.error(`[${id}] Intercom rejected: device ${decoded.deviceId} not active`);
-              ws.send(JSON.stringify({ type: 'error', message: 'Device revoked or not found' }));
-              ws.close();
-              return;
-            }
-            deviceId = decoded.deviceId;
-            buildingId = decoded.buildingId;
-            console.log(`[${id}] Intercom authenticated: device=${deviceId}, building=${buildingId}`);
-            addIntercom(deviceId, buildingId, ws);
-            // Legacy fallback
-            clients.intercom = ws;
-            await query("UPDATE intercoms SET status = 'connected' WHERE id = $1", [deviceId]);
           } catch (err) {
             console.error(`[${id}] Intercom rejected: invalid token — ${err.message}`);
             ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
             ws.close();
             return;
           }
+          let device;
+          try {
+            device = await getDevice(decoded.deviceId);
+          } catch (err) {
+            console.error(`[${id}] Intercom registration failed: device lookup error — ${err.message}`);
+            ws.send(JSON.stringify({ type: 'error', message: 'Registration temporarily unavailable' }));
+            ws.close();
+            return;
+          }
+          if (!device || device.status !== 'active' || device.buildingId !== decoded.buildingId) {
+            console.error(`[${id}] Intercom rejected: device ${decoded.deviceId} not active`);
+            ws.send(JSON.stringify({ type: 'error', message: 'Device revoked or not found' }));
+            ws.close();
+            return;
+          }
+          deviceId = decoded.deviceId;
+          buildingId = decoded.buildingId;
+          console.log(`[${id}] Intercom authenticated: device=${deviceId}, building=${buildingId}`);
+          addIntercom(deviceId, buildingId, ws);
+          // Legacy fallback
+          clients.intercom = ws;
+          await query("UPDATE intercoms SET status = 'connected' WHERE id = $1", [deviceId])
+            .catch((err) => console.error(`[${id}] Failed to mark intercom connected: ${err.message}`));
         }
 
         // Home clients register with their apartmentId

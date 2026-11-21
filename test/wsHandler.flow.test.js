@@ -79,6 +79,7 @@ function createWsHandlerHarness({
   uuidValues,
   queryOptions,
   residentsByToken = {},
+  getDeviceImpl = async () => ({ id: 'intercom-1', buildingId: 'building-1', status: 'active' }),
   isAPNsReady = false,
   sendVoipPushImpl = async () => ({ success: true }),
   fcmSendImpl = async () => undefined,
@@ -109,8 +110,8 @@ function createWsHandlerHarness({
       },
     },
     './devices': {
-      async getDevice() {
-        return { id: 'intercom-1', buildingId: 'building-1', status: 'active' };
+      async getDevice(...args) {
+        return getDeviceImpl(...args);
       },
     },
     './connectionState': connectionStateMock,
@@ -511,4 +512,40 @@ test('ring is rejected when the apartment is not in the intercom\'s building', a
   assert.deepEqual(intercomWs.sentMessages.at(-1), { type: 'error', message: 'Apartment not found' });
   assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
   assert.equal(harness.queryCalls.some(({ sql }) => sql.includes('INSERT INTO calls')), false);
+});
+
+test('a device lookup failure during intercom registration is not reported as an invalid token', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1'],
+    getDeviceImpl: async () => { throw new Error('connection terminated'); },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  harness.handleConnection(intercomWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+
+  assert.deepEqual(intercomWs.sentMessages, [{ type: 'error', message: 'Registration temporarily unavailable' }]);
+  assert.equal(intercomWs.closed, true);
+  assert.equal(harness.connectionStateMock.getIntercom('intercom-1'), null);
+});
+
+test('a failed connected-status write does not reject a valid intercom registration', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1'],
+    queryOptions: {
+      overrideHandler: async (sql) => {
+        if (sql.includes("UPDATE intercoms SET status = 'connected'")) throw new Error('connection terminated');
+        return undefined;
+      },
+    },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  harness.handleConnection(intercomWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+
+  assert.deepEqual(intercomWs.sentMessages, [{ type: 'registered', role: 'intercom' }]);
+  assert.equal(harness.connectionStateMock.getIntercom('intercom-1').ws, intercomWs);
 });
