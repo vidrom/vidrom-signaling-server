@@ -166,6 +166,17 @@ function setPendingRing(apartmentId, intercomDeviceId, timeoutMs = 30000, onExpi
     if (call && call.apartmentId === apartmentId && !call.acceptedBy) {
       if (onExpired) onExpired(call);
       clearCall(intercomDeviceId);
+      // Neither client runs its own ring timer, so tell both sides the ring is over.
+      const intercom = getIntercom(intercomDeviceId);
+      if (intercom && intercom.ws.readyState === 1) {
+        intercom.ws.send(JSON.stringify({
+          type: 'apartment-unavailable',
+          reason: 'no-answer',
+          apartmentId,
+          callId: call.callId,
+        }));
+      }
+      sendToApartment(apartmentId, { type: 'hangup', reason: 'unanswered', callId: call.callId });
     }
   }, timeoutMs);
   pendingRings.set(apartmentId, { timeout, intercomDeviceId });

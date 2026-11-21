@@ -213,7 +213,7 @@ function handleConnection(ws) {
     return isAcceptedHomeClient(call);
   }
 
-  ws.on('message', async (data) => {
+  async function handleMessage(data) {
     let message;
     try {
       message = JSON.parse(data);
@@ -351,6 +351,22 @@ function handleConnection(ws) {
         }
 
         console.log(`[${id}] Ring for apartment=${targetApartmentId} from intercom=${deviceId}`);
+
+        // An intercom may only ring apartments in its own building.
+        let targetBuildingId;
+        try {
+          const apartmentResult = await query('SELECT building_id FROM apartments WHERE id = $1', [targetApartmentId]);
+          targetBuildingId = apartmentResult.rows[0]?.building_id || null;
+        } catch (err) {
+          console.error(`[${id}] Error verifying ring target:`, err.message);
+          ws.send(JSON.stringify({ type: 'error', message: 'Unable to place call' }));
+          break;
+        }
+        if (!targetBuildingId || targetBuildingId !== buildingId) {
+          console.error(`[${id}] Ring rejected: apartment=${targetApartmentId} is not in building=${buildingId}`);
+          ws.send(JSON.stringify({ type: 'error', message: 'Apartment not found' }));
+          break;
+        }
 
         // ---- Sleep mode check ----
         let sleepingUserIds = new Set();
@@ -913,6 +929,12 @@ function handleConnection(ws) {
           }
           // Home hung up — notify the correct intercom
           const { targetIntercom, call } = getHomeActiveCall();
+          if (call && !residentHasApartmentAccess(residentContext, call.apartmentId)) {
+            // The intercom is busy with another apartment's call; this client
+            // must not be able to end it.
+            console.log(`[${id}] Hangup ignored — active call belongs to another apartment`);
+            break;
+          }
           if (targetIntercom) {
             if (call) {
               // Only relay hangup if this is the accepted client (or no one accepted yet).
@@ -997,6 +1019,12 @@ function handleConnection(ws) {
           : (intercomDeviceId || (apartmentId ? (activeCall.getByApartment(apartmentId) || {}).intercomDeviceId : null));
         const call = targetIntercom ? activeCall.get(targetIntercom) : null;
 
+        if (role === 'home' && call && !isAcceptedHomeClient(call)) {
+          // Another client's watch or call is using this intercom — leave it alone.
+          console.log(`[${id}] Watch-end ignored — session belongs to another client`);
+          break;
+        }
+
         // Only clear if this is a watch session (don't accidentally clear an active call)
         if (call && call.type === 'watch') activeCall.clear(targetIntercom);
 
@@ -1070,13 +1098,25 @@ function handleConnection(ws) {
       default:
         console.log(`[${id}] Unknown message type: ${type}`);
     }
-  });
+  }
+
+  // A failure while handling one message (e.g. a rejected DB write) must stay
+  // contained: an unhandled rejection terminates the process and drops every call.
+  ws.on('message', (data) => handleMessage(data).catch((err) => {
+    console.error(`[${id}] Error handling message:`, err.message);
+  }));
 
   ws.on('close', () => {
     console.log(`[${id}] Disconnected (role: ${role})`);
 
     if (role === 'intercom') {
-      if (deviceId) {
+      // If this device already re-registered on a newer socket, that socket owns
+      // the registry entry and any active call; a late close of the old socket
+      // must not tear them down.
+      const currentIntercom = deviceId ? getIntercom(deviceId) : null;
+      if (currentIntercom && currentIntercom.ws !== ws) {
+        console.log(`[${id}] Stale intercom socket closed; device=${deviceId} is connected on a newer socket`);
+      } else if (deviceId) {
         // Notify home clients for any active call on this intercom
         const call = activeCall.get(deviceId);
         if (call) {

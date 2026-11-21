@@ -24,6 +24,8 @@ function createQueryMock({
   deleteCalls = [],
   callRows = [],
   deviceTokenRows = [],
+  apartmentBuildings = {},
+  overrideHandler = null,
   extraHandler = null,
 } = {}) {
   const queryCalls = [];
@@ -31,8 +33,15 @@ function createQueryMock({
   async function query(sql, params = []) {
     queryCalls.push({ sql, params });
 
+    if (overrideHandler) {
+      const result = await overrideHandler(sql, params, queryCalls);
+      if (result !== undefined) return result;
+    }
+
     if (sql.includes("UPDATE intercoms SET status = 'connected'")) return { rows: [] };
-    if (sql.includes('SELECT building_id FROM apartments')) return { rows: [{ building_id: 'building-1' }] };
+    if (sql.includes('SELECT building_id FROM apartments')) {
+      return { rows: [{ building_id: apartmentBuildings[params[0]] || 'building-1' }] };
+    }
     if (sql.includes('SELECT u.id, u.sleep_mode')) return { rows: [{ id: 'user-1', sleep_mode: false }] };
     if (sql.includes('SELECT b.no_answer_timeout')) return { rows: [{ no_answer_timeout: 30 }] };
     if (sql.includes("SELECT value FROM global_settings")) return { rows: [{ value: '30' }] };
@@ -69,6 +78,7 @@ function createQueryMock({
 function createWsHandlerHarness({
   uuidValues,
   queryOptions,
+  residentsByToken = {},
   isAPNsReady = false,
   sendVoipPushImpl = async () => ({ success: true }),
   fcmSendImpl = async () => undefined,
@@ -84,7 +94,8 @@ function createWsHandlerHarness({
       verifyToken() {
         return { deviceId: 'intercom-1', buildingId: 'building-1', role: 'intercom' };
       },
-      async authenticateResidentToken() {
+      async authenticateResidentToken(token) {
+        if (residentsByToken[token]) return residentsByToken[token];
         return {
           userId: 'user-1',
           apartmentIds: ['apt-1'],
@@ -349,4 +360,155 @@ test('known bad push errors clean up stale FCM and VoIP tokens', async () => {
 
   assert.ok(harness.deleteCalls.some(({ params }) => params[0] === 'dead-fcm'));
   assert.ok(harness.deleteCalls.some(({ params }) => params[0] === 'dead-voip'));
+});
+
+const OTHER_APARTMENT_RESIDENT = {
+  userId: 'user-2',
+  apartmentIds: ['apt-2'],
+  primaryApartmentId: 'apt-2',
+  buildingIds: ['building-1'],
+  apartments: [{ apartmentId: 'apt-2', buildingId: 'building-1' }],
+};
+
+test('a failed device-info write is contained and the connection keeps working', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2'],
+    queryOptions: {
+      overrideHandler: async (sql) => {
+        if (sql.includes('INSERT INTO device_health')) throw new Error('violates check constraint');
+        return undefined;
+      },
+    },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+
+  await assert.doesNotReject(homeWs.emitMessage({
+    type: 'device-info',
+    deviceToken: 'token-1',
+    tokenType: 'fcm',
+    platform: 'not-a-platform',
+  }));
+  assert.ok(harness.queryCalls.some(({ sql }) => sql.includes('INSERT INTO device_health')));
+
+  await homeWs.emitMessage(signalingContract.homeToServer.watch());
+  await flushAsync();
+  assert.deepEqual(intercomWs.sentMessages.at(-1), signalingContract.serverToIntercom.watch());
+});
+
+test('a late close of a replaced intercom socket leaves the new registration and its call intact', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2', 'connection-3', 'call-1'],
+  });
+
+  const oldIntercomWs = new FakeWebSocket('intercom-old');
+  const newIntercomWs = new FakeWebSocket('intercom-new');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(oldIntercomWs);
+  harness.handleConnection(newIntercomWs);
+  harness.handleConnection(homeWs);
+
+  await oldIntercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await newIntercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  await newIntercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-1' }));
+  await flushAsync(2);
+
+  await oldIntercomWs.emitClose();
+  await flushAsync(2);
+
+  assert.equal(harness.connectionStateMock.getIntercom('intercom-1').ws, newIntercomWs);
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').callId, 'call-1');
+  assert.equal(homeWs.sentMessages.some((message) => message.type === 'peer-disconnected'), false);
+  assert.equal(harness.queryCalls.some(({ sql }) => sql.includes("UPDATE intercoms SET status = 'disconnected'")), false);
+});
+
+test('a resident of another apartment cannot hang up a call that is ringing elsewhere', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2', 'connection-3', 'call-1'],
+    residentsByToken: { 'other-resident-token': OTHER_APARTMENT_RESIDENT },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  const otherHomeWs = new FakeWebSocket('home-other-apartment');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  harness.handleConnection(otherHomeWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  await otherHomeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-2', token: 'other-resident-token' });
+  await intercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-1' }));
+  await flushAsync(2);
+
+  const intercomMessageCount = intercomWs.sentMessages.length;
+  await otherHomeWs.emitMessage(signalingContract.homeToServer.hangup({ callId: 'call-1' }));
+  await flushAsync(2);
+
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').callId, 'call-1');
+  assert.deepEqual(intercomWs.sentMessages.slice(intercomMessageCount), []);
+
+  await homeWs.emitMessage(signalingContract.homeToServer.hangup({ callId: 'call-1' }));
+  await flushAsync(2);
+  assert.deepEqual(intercomWs.sentMessages.at(-1), signalingContract.serverToIntercom.hangup());
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
+});
+
+test('a resident of another apartment cannot end someone else\'s watch session', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2', 'connection-3'],
+    residentsByToken: { 'other-resident-token': OTHER_APARTMENT_RESIDENT },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  const otherHomeWs = new FakeWebSocket('home-other-apartment');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  harness.handleConnection(otherHomeWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  await otherHomeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-2', token: 'other-resident-token' });
+  await homeWs.emitMessage(signalingContract.homeToServer.watch());
+  await flushAsync();
+
+  const intercomMessageCount = intercomWs.sentMessages.length;
+  await otherHomeWs.emitMessage(signalingContract.homeToServer.watchEnd());
+  await flushAsync();
+
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').type, 'watch');
+  assert.deepEqual(intercomWs.sentMessages.slice(intercomMessageCount), []);
+
+  await homeWs.emitMessage(signalingContract.homeToServer.watchEnd());
+  await flushAsync();
+  assert.deepEqual(intercomWs.sentMessages.at(-1), signalingContract.serverToIntercom.watchEnd());
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
+});
+
+test('ring is rejected when the apartment is not in the intercom\'s building', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1'],
+    queryOptions: {
+      apartmentBuildings: { 'apt-elsewhere': 'building-2' },
+    },
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  harness.handleConnection(intercomWs);
+
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await intercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-elsewhere' }));
+  await flushAsync(2);
+
+  assert.deepEqual(intercomWs.sentMessages.at(-1), { type: 'error', message: 'Apartment not found' });
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
+  assert.equal(harness.queryCalls.some(({ sql }) => sql.includes('INSERT INTO calls')), false);
 });

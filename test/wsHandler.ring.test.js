@@ -164,6 +164,9 @@ test('ring handler resolves timeout before insert and reuses it consistently', a
         if (sql.includes("UPDATE intercoms SET status = 'connected'")) {
           return { rows: [] };
         }
+        if (sql.includes('SELECT building_id FROM apartments')) {
+          return { rows: [{ building_id: 'building-1' }] };
+        }
         if (sql.includes('SELECT u.id, u.sleep_mode')) {
           return { rows: [{ id: 'user-1', sleep_mode: false }] };
         }
