@@ -797,11 +797,15 @@ async function handleRequest(req, res) {
         }
       }
 
-      // Send call-taken push to all registered tokens for the apartment
+      // Send call-taken push to the other devices that were rung for this call.
+      // Only rung devices: iOS shows every VoIP push as a CallKit call, so a
+      // cancel push to a device that never rang would flash a call on it.
       try {
         const tokenResult = await query(
-          'SELECT token, token_type, platform, user_id FROM device_tokens WHERE apartment_id = $1 AND (user_id IS NULL OR user_id <> $2)',
-          [callRow.apartment_id, resident.userId]
+          `SELECT DISTINCT dt.token, dt.token_type, dt.platform, dt.user_id FROM device_tokens dt
+           JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $3
+           WHERE dt.apartment_id = $1 AND (dt.user_id IS NULL OR dt.user_id <> $2)`,
+          [callRow.apartment_id, resident.userId, callId]
         );
         for (const row of tokenResult.rows) {
           if (row.token_type === 'voip' && isAPNsReady()) {

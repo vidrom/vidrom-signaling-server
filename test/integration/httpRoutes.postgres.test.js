@@ -456,6 +456,13 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
             ($1, $2, 'dead-http-voip', 'voip', 'ios', NOW())`,
     [IDS.apartment1, IDS.residentUser]
   );
+  // call-taken only goes to devices that were rung for this call.
+  await harness.query(
+    `INSERT INTO call_delivery_attempts (call_id, user_id, device_token, token_type, platform, delivery_state)
+     VALUES ($1, $2, 'dead-http-fcm', 'fcm', 'android', 'push-sent'),
+            ($1, $2, 'dead-http-voip', 'voip', 'ios', 'push-sent')`,
+    [IDS.call1, IDS.residentUser]
+  );
 
   const authModule = createResidentAuthModule();
   const routeHarness = createHandleRequestHarness(authModule, {

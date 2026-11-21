@@ -41,7 +41,7 @@ function createQueryMock({
     if (sql.includes('SELECT token, token_type, platform, user_id FROM device_tokens')) {
       return { rows: deviceTokenRows };
     }
-    if (sql.includes('SELECT token, token_type FROM device_tokens')) {
+    if (sql.includes('JOIN call_delivery_attempts cda')) {
       return { rows: callRows };
     }
     if (sql.includes('INSERT INTO call_delivery_attempts')) return { rows: [] };

@@ -672,7 +672,7 @@ test('http accept uses authenticated resident user id', async () => {
         return { rows: [{ id: 'call-1' }] };
       }
       if (sql.includes('INSERT INTO audit_logs')) return { rows: [] };
-      if (sql.includes('SELECT token, token_type FROM device_tokens')) return { rows: [] };
+      if (sql.includes('JOIN call_delivery_attempts cda')) return { rows: [] };
       throw new Error(`Unexpected SQL: ${sql}`);
     },
   });

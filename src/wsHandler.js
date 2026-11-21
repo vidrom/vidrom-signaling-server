@@ -139,6 +139,52 @@ async function upsertDeviceHealthSignal({
   );
 }
 
+// Devices that were actually rung for this call and are still registered.
+// Cancel pushes (call-taken / call-ended) go only to these: iOS must show every
+// VoIP push as a CallKit call (the app reports it and ends it at once), so a
+// cancel push to a device that never rang (sleep mode, registered after the
+// ring) would flash a call on it.
+async function getRungDeviceTokens(apartmentId, callId) {
+  const result = await query(
+    `SELECT DISTINCT dt.token, dt.token_type FROM device_tokens dt
+     JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $2
+     WHERE dt.apartment_id = $1`,
+    [apartmentId, callId]
+  );
+  return result.rows;
+}
+
+// The ring ended before anyone answered (expiry, intercom hangup/disconnect).
+// WS clients get 'hangup'; devices that only learned of the call by push are
+// told by push, otherwise CallKit / the Android full-screen call keeps ringing.
+async function sendRingEndedPushes(apartmentId, callId) {
+  if (!apartmentId || !callId) return;
+  try {
+    const rows = await getRungDeviceTokens(apartmentId, callId);
+    for (const row of rows) {
+      if (row.token_type === 'voip' && isAPNsReady()) {
+        sendVoipPush(row.token, 'call-ended', { type: 'call-ended', callId })
+          .then((result) => {
+            if (!result.success) console.error(`[PUSH] call-ended VoIP push failed: ${result.reason}`);
+          })
+          .catch((err) => console.error('[PUSH] call-ended VoIP push error:', err.message));
+      } else if (row.token_type === 'fcm') {
+        admin.messaging().send({
+          token: row.token,
+          data: { type: 'call-ended', callId },
+          android: { priority: 'high' },
+        }).catch((err) => console.error('[PUSH] call-ended FCM failed:', err.message));
+      }
+    }
+  } catch (err) {
+    console.error('[PUSH] Error sending call-ended push:', err.message);
+  }
+}
+
+function isUnansweredRing(call) {
+  return call.type === 'call' && !call.acceptedBy && !call.httpAcceptedBy;
+}
+
 function startCallDurationTimer(intercomDeviceId) {
   clearCallDurationTimer(intercomDeviceId);
   const timer = setTimeout(() => {
@@ -456,6 +502,7 @@ function handleConnection(ws) {
             cancelRetries(expiredCall.callId);
             query("UPDATE calls SET status = 'unanswered', updated_at = NOW() WHERE id = $1", [expiredCall.callId]).catch(e => console.error('[DB] ring-expired update calls:', e.message));
             query("INSERT INTO audit_logs (event_type, building_id, apartment_id, intercom_id, call_id, description) VALUES ('call-unanswered', $1, $2, $3, $4, 'Ring expired with no answer')", [buildingId, targetApartmentId, deviceId, expiredCall.callId]).catch(e => console.error('[DB] ring-expired audit_log:', e.message));
+            sendRingEndedPushes(targetApartmentId, expiredCall.callId);
           }
         });
 
@@ -687,11 +734,8 @@ function handleConnection(ws) {
 
           // Send call-taken push to devices that may not have a WS connection
           try {
-            const callTakenTokens = await query(
-              'SELECT token, token_type FROM device_tokens WHERE apartment_id = $1',
-              [call.apartmentId]
-            );
-            for (const row of callTakenTokens.rows) {
+            const callTakenTokens = call.callId ? await getRungDeviceTokens(call.apartmentId, call.callId) : [];
+            for (const row of callTakenTokens) {
               if (row.token_type === 'voip' && isAPNsReady()) {
                 // iOS: VoIP push is the only reliable way to wake the app and dismiss CallKit
                 sendVoipPush(row.token, 'call-taken', { type: 'call-taken', callId: call.callId })
@@ -929,6 +973,7 @@ function handleConnection(ws) {
               call.acceptedWs.send(JSON.stringify({ type: 'hangup', callId: call.callId }));
             }
             sendToApartment(call.apartmentId, { type: 'hangup', callId: call.callId });
+            if (isUnansweredRing(call)) sendRingEndedPushes(call.apartmentId, call.callId);
             activeCall.clear(deviceId);
           }
           // Legacy fallback
@@ -1144,6 +1189,7 @@ function handleConnection(ws) {
           }
 
           sendToApartment(call.apartmentId, { type: 'peer-disconnected', role: 'intercom' });
+          if (isUnansweredRing(call)) sendRingEndedPushes(call.apartmentId, call.callId);
           activeCall.clear(deviceId);
         }
         removeIntercom(deviceId);

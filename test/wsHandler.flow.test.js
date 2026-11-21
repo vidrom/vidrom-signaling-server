@@ -51,7 +51,7 @@ function createQueryMock({
     if (sql.includes('SELECT token, token_type, platform, user_id FROM device_tokens')) {
       return { rows: deviceTokenRows };
     }
-    if (sql.includes('SELECT token, token_type FROM device_tokens')) {
+    if (sql.includes('JOIN call_delivery_attempts cda')) {
       return { rows: callRows };
     }
     if (sql.includes('INSERT INTO call_delivery_attempts')) return { rows: [] };
@@ -548,4 +548,105 @@ test('a failed connected-status write does not reject a valid intercom registrat
 
   assert.deepEqual(intercomWs.sentMessages, [{ type: 'registered', role: 'intercom' }]);
   assert.equal(harness.connectionStateMock.getIntercom('intercom-1').ws, intercomWs);
+});
+
+function createPushRecordingHarness() {
+  const voipPushes = [];
+  const fcmMessages = [];
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2', 'call-1'],
+    queryOptions: {
+      callRows: [
+        { token: 'rung-voip', token_type: 'voip' },
+        { token: 'rung-fcm', token_type: 'fcm' },
+      ],
+    },
+    isAPNsReady: true,
+    sendVoipPushImpl: async (...args) => {
+      voipPushes.push(args);
+      return { success: true };
+    },
+    fcmSendImpl: async (message) => {
+      fcmMessages.push(message);
+    },
+  });
+  return { harness, voipPushes, fcmMessages };
+}
+
+async function startRing(harness) {
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  await intercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-1' }));
+  await flushAsync(2);
+  return { intercomWs, homeWs };
+}
+
+function cancelPushes({ voipPushes, fcmMessages }, type) {
+  return {
+    voip: voipPushes.filter((args) => args[2]?.type === type),
+    fcm: fcmMessages.filter((message) => message.data?.type === type),
+  };
+}
+
+const RUNG_DEVICES_QUERY = 'JOIN call_delivery_attempts cda';
+
+test('call-taken pushes go only to devices that were rung for this call', async () => {
+  const recorder = createPushRecordingHarness();
+  const { homeWs } = await startRing(recorder.harness);
+
+  await homeWs.emitMessage(signalingContract.homeToServer.accept({ userId: 'user-1' }));
+  await flushAsync(4);
+
+  const rungQuery = recorder.harness.queryCalls.find(({ sql }) => sql.includes(RUNG_DEVICES_QUERY));
+  assert.deepEqual(rungQuery.params, ['apt-1', 'call-1']);
+  const pushes = cancelPushes(recorder, 'call-taken');
+  assert.deepEqual(pushes.voip.map((args) => args[0]), ['rung-voip']);
+  assert.deepEqual(pushes.fcm.map((message) => message.token), ['rung-fcm']);
+});
+
+test('ring expiry sends a call-ended push to the devices that were rung', async () => {
+  const recorder = createPushRecordingHarness();
+  await startRing(recorder.harness);
+
+  await recorder.harness.connectionStateMock.triggerPendingRingExpiry('apt-1');
+  await flushAsync(4);
+
+  const pushes = cancelPushes(recorder, 'call-ended');
+  assert.deepEqual(pushes.voip, [['rung-voip', 'call-ended', { type: 'call-ended', callId: 'call-1' }]]);
+  assert.deepEqual(pushes.fcm, [{ token: 'rung-fcm', data: { type: 'call-ended', callId: 'call-1' }, android: { priority: 'high' } }]);
+});
+
+test('an intercom hangup or disconnect during the ring sends a call-ended push', async () => {
+  for (const endRing of [
+    (intercomWs) => intercomWs.emitMessage({ type: 'hangup' }),
+    (intercomWs) => intercomWs.emitClose(),
+  ]) {
+    const recorder = createPushRecordingHarness();
+    const { intercomWs } = await startRing(recorder.harness);
+
+    await endRing(intercomWs);
+    await flushAsync(4);
+
+    const pushes = cancelPushes(recorder, 'call-ended');
+    assert.deepEqual(pushes.voip.map((args) => args[0]), ['rung-voip']);
+    assert.deepEqual(pushes.fcm.map((message) => message.token), ['rung-fcm']);
+  }
+});
+
+test('an intercom hangup after the call was answered sends no call-ended push', async () => {
+  const recorder = createPushRecordingHarness();
+  const { intercomWs, homeWs } = await startRing(recorder.harness);
+
+  await homeWs.emitMessage(signalingContract.homeToServer.accept({ userId: 'user-1' }));
+  await flushAsync(4);
+  await intercomWs.emitMessage({ type: 'hangup' });
+  await flushAsync(4);
+
+  const pushes = cancelPushes(recorder, 'call-ended');
+  assert.deepEqual(pushes.voip, []);
+  assert.deepEqual(pushes.fcm, []);
 });

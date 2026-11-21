@@ -287,15 +287,15 @@ test('PostgreSQL-backed accept cleanup deletes stale FCM and VoIP tokens during 
 
   await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
   await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: IDS.apartment1, token: 'resident-token' });
-  await intercomWs.emitMessage({ type: 'ring', apartmentId: IDS.apartment1 });
-  await flushAsync(3);
-
+  // Registered before the ring so they are rung; call-taken only goes to rung devices.
   await harness.query(
     `INSERT INTO device_tokens (apartment_id, user_id, token, token_type, platform, updated_at)
      VALUES ($1, $2, 'dead-fcm-call-taken', 'fcm', 'android', NOW()),
             ($1, $2, 'dead-voip-call-taken', 'voip', 'ios', NOW())`,
     [IDS.apartment1, IDS.residentUser]
   );
+  await intercomWs.emitMessage({ type: 'ring', apartmentId: IDS.apartment1 });
+  await flushAsync(3);
 
   await homeWs.emitMessage({ type: 'accept', callId: IDS.call1, userId: IDS.residentUser });
   await flushAsync(6);
