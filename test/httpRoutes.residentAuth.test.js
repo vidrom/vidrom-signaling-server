@@ -487,6 +487,69 @@ test('register-fcm-token cannot delete another resident token rows', async () =>
   assert.deepEqual(deleteCall.params, ['user-1', 'fcm-token']);
 });
 
+test('unregister-device-tokens removes only the signed-in resident\'s rows for the given tokens', async () => {
+  const harness = createHandleRequestHarness({
+    residentContext: {
+      userId: 'user-1',
+      apartmentIds: ['apt-1'],
+      primaryApartmentId: 'apt-1',
+      primaryApartment: { apartmentId: 'apt-1', buildingId: 'building-1' },
+    },
+    queryImpl(sql) {
+      if (sql.includes('DELETE FROM device_tokens WHERE user_id = $1 AND token = ANY($2::text[])')) return { rows: [], rowCount: 2 };
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  });
+
+  const req = createRequest({
+    method: 'POST',
+    url: '/unregister-device-tokens',
+    headers: { authorization: 'Bearer resident-token' },
+    body: { tokens: ['fcm-token', 'voip-token', 42, ''], userId: 'user-2' },
+  });
+  const res = createResponse();
+
+  await harness.handleRequest(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(JSON.parse(res.body), { ok: true, removed: 2 });
+  assert.equal(harness.queryCalls.length, 1);
+  assert.deepEqual(harness.queryCalls[0].params, ['user-1', ['fcm-token', 'voip-token']]);
+});
+
+test('unregister-device-tokens requires resident auth and a token list', async () => {
+  const unauthenticated = createHandleRequestHarness({
+    queryImpl() {
+      throw new Error('query should not run');
+    },
+    residentContext: null,
+  });
+  const unauthenticatedRes = createResponse();
+  await unauthenticated.handleRequest(
+    createRequest({ method: 'POST', url: '/unregister-device-tokens', body: { tokens: ['fcm-token'] } }),
+    unauthenticatedRes,
+  );
+  assert.equal(unauthenticatedRes.statusCode, 401);
+
+  const emptyList = createHandleRequestHarness({
+    residentContext: { userId: 'user-1', apartmentIds: ['apt-1'], primaryApartmentId: 'apt-1' },
+    queryImpl() {
+      throw new Error('query should not run');
+    },
+  });
+  const emptyListRes = createResponse();
+  await emptyList.handleRequest(
+    createRequest({
+      method: 'POST',
+      url: '/unregister-device-tokens',
+      headers: { authorization: 'Bearer resident-token' },
+      body: { tokens: [] },
+    }),
+    emptyListRes,
+  );
+  assert.equal(emptyListRes.statusCode, 400);
+});
+
 test('call ack rejects calls outside resident apartment scope', async () => {
   const harness = createHandleRequestHarness({
     residentContext: {

@@ -424,6 +424,23 @@ async function handleRequest(req, res) {
       });
       console.log(`[HTTP] VoIP token registered for apartment=${redactId(resident.primaryApartmentId)} user=${redactId(resident.userId)}`);
       json(res, { ok: true });
+    } else if (req.method === 'POST' && urlPath === '/unregister-device-tokens') {
+      // Called by the home app before sign-out so this device stops ringing
+      // for the signed-out resident. Only the caller's own rows are removed.
+      const resident = await requireResident(req, res);
+      if (!resident) return;
+      const body = await readBody(req);
+      const tokens = Array.isArray(body.tokens)
+        ? body.tokens.filter((token) => typeof token === 'string' && token.length > 0)
+        : [];
+      if (tokens.length === 0 || tokens.length > 4) { json(res, { error: 'tokens must be a non-empty list of up to 4 tokens' }, 400); return; }
+
+      const result = await query(
+        'DELETE FROM device_tokens WHERE user_id = $1 AND token = ANY($2::text[])',
+        [resident.userId, tokens]
+      );
+      console.log(`[HTTP] Unregistered ${result.rowCount || 0} device token(s) for user=${redactId(resident.userId)}`);
+      json(res, { ok: true, removed: result.rowCount || 0 });
     } else if (req.method === 'POST' && urlPath === '/api/home/resolve-apartment') {
       const resident = await requireResident(req, res);
       if (!resident) return;
