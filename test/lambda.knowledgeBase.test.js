@@ -51,6 +51,18 @@ test('creates a normalized draft Knowledge Base entry with operator attribution'
   assert.equal(commands[0].input.TableName, 'knowledge-table');
 });
 
+test('lists entries from every scan page', async () => {
+  const { commands, knowledgeBase } = loadKnowledgeBase([
+    { Items: [{ id: 'a', question: 'A', answer: 'A', systems: ['all'], status: 'draft', updatedAt: '2026-01-01' }], LastEvaluatedKey: { id: 'a' } },
+    { Items: [{ id: 'b', question: 'B', answer: 'B', systems: ['all'], status: 'draft', updatedAt: '2026-01-02' }] },
+  ]);
+
+  const result = await knowledgeBase.listKnowledgeEntries();
+
+  assert.deepEqual(result.entries.map(({ id }) => id), ['b', 'a']);
+  assert.deepEqual(commands[1].input.ExclusiveStartKey, { id: 'a' });
+});
+
 test('rejects invalid Knowledge Base values before writing', async () => {
   const { commands, knowledgeBase } = loadKnowledgeBase();
 

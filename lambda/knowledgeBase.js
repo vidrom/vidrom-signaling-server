@@ -79,11 +79,19 @@ function findBestEntry(question, entries, system = null) {
 }
 
 async function scanEntries() {
-  const result = await client.send(new ScanCommand({
-    TableName: process.env.KNOWLEDGE_BASE_TABLE,
-    Limit: MAX_ENTRIES,
-  }));
-  return result.Items || [];
+  // A single Scan page stops at 1 MB, so follow LastEvaluatedKey (bounded by MAX_ENTRIES).
+  const items = [];
+  let exclusiveStartKey;
+  do {
+    const result = await client.send(new ScanCommand({
+      TableName: process.env.KNOWLEDGE_BASE_TABLE,
+      Limit: MAX_ENTRIES - items.length,
+      ExclusiveStartKey: exclusiveStartKey,
+    }));
+    items.push(...(result.Items || []));
+    exclusiveStartKey = result.LastEvaluatedKey;
+  } while (exclusiveStartKey && items.length < MAX_ENTRIES);
+  return items;
 }
 
 async function listKnowledgeEntries(queryParams = {}) {
