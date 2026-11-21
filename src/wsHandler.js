@@ -1170,35 +1170,11 @@ function handleConnection(ws) {
         if (intercom && intercom.ws.readyState === 1) {
           intercom.ws.send(JSON.stringify({ type: 'peer-disconnected', role: 'home' }));
         }
-      } else if (call && call.apartmentId === apartmentId && !call.acceptedBy) {
-        // Ringing client disconnected — treat as implicit decline
-        activeCall.decline(targetIntercom, id);
-        const aptClients = getHomeClients(call.apartmentId);
-        let allDeclined = true;
-        for (const [connId] of aptClients) {
-          if (!call.declinedBy.has(connId)) {
-            allDeclined = false;
-            break;
-          }
-        }
-        if (allDeclined) {
-          clearPendingRing(call.apartmentId);
-          clearCallDurationTimer(targetIntercom);
-
-          // Update DB: all rejected (via disconnect)
-          if (call.callId) {
-            query("UPDATE calls SET status = 'rejected', updated_at = NOW() WHERE id = $1", [call.callId]).catch(e => console.error('[DB] disconnect-decline update calls:', e.message));
-            query("INSERT INTO audit_logs (event_type, building_id, apartment_id, intercom_id, call_id, description) VALUES ('call-rejected', (SELECT building_id FROM calls WHERE id = $1), $2, $3, $1, 'All residents declined/disconnected')", [call.callId, call.apartmentId, targetIntercom]).catch(e => console.error('[DB] disconnect-decline audit_log:', e.message));
-          }
-
-          activeCall.clear(targetIntercom);
-          const intercom = getIntercom(targetIntercom);
-          if (intercom && intercom.ws.readyState === 1) {
-            intercom.ws.send(JSON.stringify({ type: 'decline' }));
-            console.log(`[${id}] All residents declined/disconnected — relayed to intercom=${targetIntercom}`);
-          }
-        }
       }
+      // A ringing client that only disconnects has not declined: sockets drop on
+      // network changes and app suspension while other devices may still be
+      // ringing from push. The ring continues until a resident accepts, every
+      // connected client explicitly declines, or it times out.
     }
   });
 

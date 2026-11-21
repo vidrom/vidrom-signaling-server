@@ -296,9 +296,9 @@ test('scenario runner marks pending rings unanswered when timeout expires', asyn
   }
 });
 
-test('scenario runner treats ringing-home disconnect as implicit decline and relays decline when all homes disconnected', async () => {
+test('scenario runner keeps the ring active when ringing homes disconnect without declining', async () => {
   const runner = createScenarioRunner({
-    uuidValues: ['connection-1', 'connection-2', 'connection-3', 'call-1'],
+    uuidValues: ['connection-1', 'connection-2', 'connection-3', 'call-1', 'connection-4'],
   });
 
   try {
@@ -314,14 +314,18 @@ test('scenario runner treats ringing-home disconnect as implicit decline and rel
 
     await homeOne.disconnect();
     await runner.flushAsync(2);
-    assert.equal(intercom.sentMessages.some((message) => message.type === 'decline'), false);
-
     await homeTwo.disconnect();
     await runner.flushAsync(2);
 
-    assert.deepEqual(intercom.lastMessage, signalingContract.serverToIntercom.decline());
-    assert.equal(runner.getActiveCall(), null);
-    assert.equal(runner.getPendingRing(), null);
+    assert.equal(intercom.sentMessages.some((message) => message.type === 'decline'), false);
+    assert.equal(runner.getActiveCall()?.callId, 'call-1');
+    assert.equal(runner.getPendingRing()?.intercomDeviceId, 'intercom-1');
+
+    // A device that reconnects is still offered the same ring.
+    const returningHome = runner.createHome('home-3');
+    await returningHome.registerHome();
+    await runner.flushAsync(2);
+    assert.deepEqual(returningHome.lastMessage, signalingContract.serverToHome.ring({ apartmentId: 'apt-1', buildingId: 'building-1', callId: 'call-1', lateJoin: true }));
   } finally {
     runner.dispose();
   }

@@ -968,7 +968,7 @@ test('PostgreSQL-backed intercom disconnect ends the accepted call, updates inte
   assert.deepEqual(homeWs.sentMessages.at(-1), { type: 'peer-disconnected', role: 'intercom' });
 });
 
-test('PostgreSQL-backed ringing-home disconnect marks the call rejected and writes disconnect-decline audit state', async (t) => {
+test('PostgreSQL-backed ringing-home disconnect leaves the call ringing and writes no rejection', async (t) => {
   if (!dockerAvailable) {
     t.skip('Docker/container runtime unavailable for PostgreSQL-backed integration test');
     return;
@@ -997,7 +997,7 @@ test('PostgreSQL-backed ringing-home disconnect marks the call rejected and writ
     `SELECT status FROM calls WHERE id = $1`,
     [IDS.call1]
   );
-  assert.deepEqual(callRows.rows, [{ status: 'rejected' }]);
+  assert.deepEqual(callRows.rows, [{ status: 'calling' }]);
 
   const auditRows = await harness.query(
     `SELECT event_type, call_id, description
@@ -1012,15 +1012,10 @@ test('PostgreSQL-backed ringing-home disconnect marks the call rejected and writ
       call_id: IDS.call1,
       description: 'Ring started by intercom',
     },
-    {
-      event_type: 'call-rejected',
-      call_id: IDS.call1,
-      description: 'All residents declined/disconnected',
-    },
   ]);
 
-  assert.equal(serverHarness.connectionStateMock.activeCall.get(IDS.intercom1), null);
-  assert.equal(intercomWs.sentMessages.some((message) => message.type === 'decline'), true);
+  assert.equal(serverHarness.connectionStateMock.activeCall.get(IDS.intercom1)?.callId, IDS.call1);
+  assert.equal(intercomWs.sentMessages.some((message) => message.type === 'decline'), false);
 });
 
 test('PostgreSQL-backed ring skips all-sleeping apartments without creating a call row', async (t) => {
