@@ -74,7 +74,7 @@ async function resolveResidentContextFromClaims(decodedToken, queryFn = query) {
   );
 
   if (result.rows.length === 0) {
-    if (!email || decodedToken.email_verified === false) {
+    if (!email || decodedToken.email_verified !== true) {
       throw createHttpError(403, 'Resident access requires a verified email');
     }
 

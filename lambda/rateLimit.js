@@ -79,13 +79,22 @@ function getPortalScope(path) {
 }
 
 function getClientIp(event) {
+  // Portal requests arrive as viewer -> CloudFront -> API Gateway. CloudFront
+  // appends the viewer address to X-Forwarded-For and API Gateway appends its
+  // own peer (requestContext sourceIp). Anything earlier in the list is supplied
+  // by the client and can be forged, so it must not key a rate limit.
+  const sourceIp = event.requestContext?.http?.sourceIp || null;
   const headers = event.headers || {};
   const forwardedFor = headers['x-forwarded-for'] || headers['X-Forwarded-For'];
-  if (typeof forwardedFor === 'string' && forwardedFor.trim()) {
-    return forwardedFor.split(',')[0].trim();
+  const hops = typeof forwardedFor === 'string'
+    ? forwardedFor.split(',').map((entry) => entry.trim()).filter(Boolean)
+    : [];
+
+  if (hops.length > 0 && hops[hops.length - 1] === sourceIp) {
+    hops.pop();
   }
 
-  return event.requestContext?.http?.sourceIp || 'unknown';
+  return hops.pop() || sourceIp || 'unknown';
 }
 
 function isProvisioningRoute(method, path) {

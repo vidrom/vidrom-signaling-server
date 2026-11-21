@@ -184,7 +184,7 @@ test('PostgreSQL-backed management device reprovision and revoke mutate only ass
     {
       id: IDS.intercom1,
       status: 'disconnected',
-      provisioning_status: 'pending',
+      provisioning_status: 'revoked',
       provisioning_code: reprovisioned.provisioning_code,
     },
     {

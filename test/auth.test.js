@@ -174,6 +174,40 @@ test('authenticateResidentRequest rejects email fallback when a different fireba
   );
 });
 
+test('authenticateResidentRequest rejects email fallback when the token does not assert a verified email', async () => {
+  const queryCalls = [];
+
+  const authModule = requireWithMocks('../src/auth', {
+    'firebase-admin': {
+      auth() {
+        return {
+          async verifyIdToken() {
+            return {
+              uid: 'firebase-user-5',
+              email: 'resident5@example.com',
+            };
+          },
+        };
+      },
+    },
+    './db': {
+      async query(sql, params) {
+        queryCalls.push({ sql, params });
+        if (sql.includes('u.firebase_uid = $1')) {
+          return { rows: [] };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => authModule.authenticateResidentRequest({ headers: { authorization: 'Bearer resident-token' } }),
+    (err) => err.status === 403 && err.message === 'Resident access requires a verified email'
+  );
+  assert.equal(queryCalls.some(({ sql }) => sql.includes('LOWER(u.email)')), false);
+});
+
 test('authenticateResidentRequest rejects requests without bearer auth', async () => {
   const authModule = require('../src/auth');
 

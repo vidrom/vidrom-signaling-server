@@ -6,6 +6,7 @@ const DEFAULT_LIMITS = {
   rtcConfig: { max: 120, windowMs: 60_000 },
   clientError: { max: 60, windowMs: 60_000 },
   callAction: { max: 120, windowMs: 60_000 },
+  doorCode: { max: 10, windowMs: 60_000 },
   debug: { max: 30, windowMs: 60_000 },
 };
 
@@ -24,9 +25,13 @@ function getLimitConfig(bucketName) {
 }
 
 function getClientIp(req) {
+  // This server is only reachable through the load balancer, which appends the
+  // real peer address as the last X-Forwarded-For entry. Earlier entries come
+  // from the client and can be forged, so they must not key a rate limit.
   const forwardedFor = req.headers?.['x-forwarded-for'];
-  if (typeof forwardedFor === 'string' && forwardedFor.trim()) {
-    return forwardedFor.split(',')[0].trim();
+  if (typeof forwardedFor === 'string') {
+    const hops = forwardedFor.split(',').map((entry) => entry.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
   }
   return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
 }
@@ -58,6 +63,7 @@ function getRouteBucket(method, urlPath) {
   if (method === 'GET' && urlPath === '/api/rtc-config') return 'rtcConfig';
   if (method === 'POST' && urlPath === '/api/client-error') return 'clientError';
   if (method === 'POST' && urlPath === '/api/client-debug-event') return 'clientError';
+  if (method === 'POST' && urlPath === '/api/intercom/verify-door-code') return 'doorCode';
   if (urlPath === '/debug/status') return 'debug';
   if (urlPath === '/decline' || /^\/api\/home\/calls\/[^/]+\/(?:ack|accept)$/.test(urlPath)) return 'callAction';
   return null;

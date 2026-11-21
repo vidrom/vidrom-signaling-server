@@ -104,6 +104,27 @@ test('portal API rate limits repeated unauthorized requests by client IP', async
   assert.equal(third.headers['Access-Control-Allow-Origin'], 'https://portal.vidrom.com');
 });
 
+test('portal API rate limit cannot be evaded by forging the first X-Forwarded-For entry', async () => {
+  process.env.PORTAL_RATE_LIMIT_AUTH_MAX = '2';
+  process.env.PORTAL_RATE_LIMIT_AUTH_WINDOW_MS = '60000';
+
+  const { handler } = loadHandler();
+
+  // viewer 203.0.113.10 -> CloudFront -> API Gateway (peer 198.51.100.20)
+  const send = (forgedPrefix) => handler(createEvent({
+    path: '/api/management/buildings',
+    forwardedFor: `${forgedPrefix}, 203.0.113.10, 198.51.100.20`,
+  }));
+
+  const first = await send('10.0.0.1');
+  const second = await send('10.0.0.2');
+  const third = await send('10.0.0.3');
+
+  assert.equal(first.statusCode, 401);
+  assert.equal(second.statusCode, 401);
+  assert.equal(third.statusCode, 429);
+});
+
 test('portal API rate limits repeated provisioning actions by authenticated operator', async () => {
   process.env.PORTAL_RATE_LIMIT_AUTH_MAX = '10';
   process.env.PORTAL_RATE_LIMIT_PROVISIONING_MAX = '1';

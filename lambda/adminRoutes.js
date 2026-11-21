@@ -215,6 +215,9 @@ async function removeResident(apartmentId, userId) {
     [apartmentId, userId]
   );
   if (result.rows.length === 0) return { error: 'Assignment not found', status: 404 };
+  // Rings fan out to every push token stored for the apartment, so a removed
+  // resident's devices must stop being targets.
+  await query('DELETE FROM device_tokens WHERE apartment_id = $1 AND user_id = $2', [apartmentId, userId]);
   return { success: true };
 }
 
