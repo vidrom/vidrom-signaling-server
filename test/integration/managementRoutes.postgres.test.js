@@ -483,12 +483,10 @@ test('PostgreSQL-backed management delivery health only aggregates assigned-buil
   assert.equal(result.delivery_rate, 50);
   assert.equal(result.total_calls_7d, 2);
   assert.equal(result.calls_with_ack_7d, 1);
-  assert.deepEqual(result.avg_latency, [
-    {
-      platform: 'ios',
-      avg_latency_sec: '60.00',
-    },
-  ]);
+  assert.equal(result.avg_latency.length, 1);
+  assert.equal(result.avg_latency[0].platform, 'ios');
+  // Fixture timestamps are created in separate statements, not one instant.
+  assert.ok(Math.abs(Number(result.avg_latency[0].avg_latency_sec) - 60) < 1);
   assert.deepEqual(result.failed_deliveries, [
     {
       last_error: 'APNS_UNREGISTERED',

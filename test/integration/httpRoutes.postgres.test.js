@@ -414,7 +414,7 @@ test('PostgreSQL-backed HTTP accept updates the call and writes a call-accepted 
   await flushAsync();
 
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: IDS.call1 });
+  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: IDS.call1, apartmentId: IDS.apartment1 });
 
   const callRows = await harness.query(
     `SELECT status FROM calls WHERE id = $1`,
@@ -487,7 +487,7 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
   await flushAsync(6);
 
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: IDS.call1 });
+  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: IDS.call1, apartmentId: IDS.apartment1 });
 
   const tokenRows = await harness.query(
     `SELECT token, token_type FROM device_tokens ORDER BY token ASC`
@@ -520,6 +520,22 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
 
   assert.deepEqual(routeHarness.state.fcmSendCalls.map((message) => message.token), ['dead-http-fcm']);
   assert.deepEqual(routeHarness.state.voipPushCalls.map((args) => args[0]), ['dead-http-voip']);
+});
+
+test('authenticated call context resolves a secondary apartment and refuses foreign apartments', async (t) => {
+  if (!dockerAvailable) { t.skip('PostgreSQL runtime unavailable'); return; }
+  await seedResidentCallFixture(harness);
+  await harness.query('UPDATE calls SET apartment_id = $1 WHERE id = $2', [IDS.apartment2, IDS.call1]);
+  const route = createHandleRequestHarness(createResidentAuthModule());
+  const request = () => createRequest({ url: `/api/home/calls/${IDS.call1}/context`, headers: { authorization: 'Bearer resident-token' } });
+  let res = createResponse();
+  await route.handleRequest(request(), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(JSON.parse(res.body).apartmentId, IDS.apartment2);
+  await harness.query('DELETE FROM apartment_residents WHERE apartment_id = $1', [IDS.apartment2]);
+  res = createResponse();
+  await route.handleRequest(request(), res);
+  assert.equal(res.statusCode, 403);
 });
 
 test('PostgreSQL-backed HTTP decline cancels rung phones, persists rejection, and ignores stale declines', async (t) => {

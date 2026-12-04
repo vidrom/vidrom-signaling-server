@@ -30,6 +30,7 @@ const callDurationTimers = new Map(); // intercomDeviceId → timeout
 
 // How long disconnect cleanup waits for a connection's in-progress messages.
 const CLOSE_CLEANUP_MAX_WAIT_MS = 10_000;
+const { recordResidentDecline } = require('./residentDecline');
 
 async function upsertDeviceHealthSignal({
   deviceToken,
@@ -151,7 +152,7 @@ async function getRungDeviceTokens(apartmentId, callId) {
   const result = await query(
     `SELECT DISTINCT dt.token, dt.token_type FROM device_tokens dt
      JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $2
-     WHERE dt.apartment_id = $1`,
+    WHERE dt.user_id IN (SELECT user_id FROM apartment_residents WHERE apartment_id = $1)`,
     [apartmentId, callId]
   );
   return result.rows;
@@ -432,6 +433,7 @@ function handleConnection(ws) {
 
         // ---- Sleep mode check ----
         let sleepingUserIds = new Set();
+        let awakeResidentIds = null;
         let allResidentsSleeping = false;
         try {
           const sleepResult = await query(
@@ -439,6 +441,7 @@ function handleConnection(ws) {
             [targetApartmentId]
           );
           if (sleepResult.rows.length > 0) {
+            awakeResidentIds = new Set(sleepResult.rows.filter((row) => !row.sleep_mode).map((row) => row.id));
             for (const row of sleepResult.rows) {
               if (row.sleep_mode) sleepingUserIds.add(row.id);
             }
@@ -498,6 +501,7 @@ function handleConnection(ws) {
         }
 
         activeCall.start(deviceId, targetApartmentId, 'call', callId);
+        activeCall.get(deviceId).eligibleResidentIds = awakeResidentIds;
 
         setPendingRing(targetApartmentId, deviceId, ringTimeoutMs, (expiredCall) => {
           // Ring expired — cancel retries and update DB
@@ -521,14 +525,22 @@ function handleConnection(ws) {
             const awakeParams = [targetApartmentId, ...sleepingUserIds];
             const placeholders = [...sleepingUserIds].map((_, i) => `$${i + 2}`).join(', ');
             tokenResult = await query(
-              `SELECT token, token_type, platform, user_id FROM device_tokens WHERE apartment_id = $1 AND user_id NOT IN (${placeholders})`,
+              `SELECT token, token_type, platform, user_id FROM device_tokens WHERE user_id IN (SELECT user_id FROM apartment_residents WHERE apartment_id = $1) AND user_id NOT IN (${placeholders})`,
               awakeParams
             );
           } else {
             tokenResult = await query(
-              'SELECT token, token_type, platform, user_id FROM device_tokens WHERE apartment_id = $1',
+              'SELECT token, token_type, platform, user_id FROM device_tokens WHERE user_id IN (SELECT user_id FROM apartment_residents WHERE apartment_id = $1)',
               [targetApartmentId]
             );
+          }
+
+          if (awakeResidentIds) {
+            const recipients = new Set(tokenResult.rows.map((row) => row.user_id).filter(Boolean));
+            for (const [, entry] of getHomeClients(targetApartmentId)) {
+              if (entry.userId && !sleepingUserIds.has(entry.userId)) recipients.add(entry.userId);
+            }
+            activeCall.get(deviceId).eligibleResidentIds = recipients;
           }
 
           // Insert delivery attempt rows for each device
@@ -795,6 +807,20 @@ function handleConnection(ws) {
 
         if (!isUnansweredRing(call) || (message.callId && message.callId !== call.callId)) break;
         activeCall.decline(targetIntercom, id);
+        const residentsAllDeclined = recordResidentDecline(call, residentContext.userId);
+        await query("UPDATE call_delivery_attempts SET delivery_state = 'declined', acked_at = NOW() WHERE call_id = $1 AND user_id = $2", [call.callId, residentContext.userId]);
+        for (const [, entry] of getHomeClients(call.apartmentId)) {
+          if (entry.userId === residentContext.userId && entry.ws.readyState === 1) entry.ws.send(JSON.stringify({ type: 'hangup', callId: call.callId }));
+        }
+        const residentTokens = await query(
+          `SELECT DISTINCT dt.token, dt.token_type FROM device_tokens dt
+           JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $2
+           WHERE dt.user_id = $1`, [residentContext.userId, call.callId]
+        );
+        for (const row of residentTokens.rows) {
+          if (row.token_type === 'voip' && isAPNsReady()) sendVoipPush(row.token, 'call-ended', { type: 'call-ended', callId: call.callId }).catch(() => {});
+          else if (row.token_type === 'fcm') admin.messaging().send({ token: row.token, data: { type: 'call-ended', callId: call.callId }, android: { priority: 'high' } }).catch(() => {});
+        }
         console.log(`[${id}] Declined call (apartment=${call.apartmentId}, intercom=${targetIntercom})`);
 
         // Check if ALL connected home clients for this apartment have declined
@@ -807,7 +833,7 @@ function handleConnection(ws) {
           }
         }
 
-        if (allDeclined && aptClients.size > 0) {
+        if (call.eligibleResidentIds ? residentsAllDeclined : allDeclined && aptClients.size > 0) {
           // Everyone declined — relay to intercom
           clearPendingRing(call.apartmentId);
           clearCallDurationTimer(targetIntercom);

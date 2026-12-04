@@ -149,7 +149,7 @@ test('scenario runner sends call-taken to a late-joining home client after anoth
   }
 });
 
-test('scenario runner relays decline only after all connected home clients decline', async () => {
+test('scenario runner declines all phones for the same resident at once', async () => {
   const runner = createScenarioRunner({
     uuidValues: ['connection-1', 'connection-2', 'connection-3', 'call-1'],
   });
@@ -166,11 +166,6 @@ test('scenario runner relays decline only after all connected home clients decli
     await runner.flushAsync(2);
 
     await homeOne.decline({ callId: 'call-1' });
-    await runner.flushAsync(2);
-    assert.equal(intercom.sentMessages.some((message) => message.type === 'decline'), false);
-    assert.notEqual(runner.getActiveCall(), null);
-
-    await homeTwo.decline({ callId: 'call-1' });
     await runner.flushAsync(2);
     assert.deepEqual(intercom.lastMessage, signalingContract.serverToIntercom.decline());
     assert.equal(runner.getActiveCall(), null);

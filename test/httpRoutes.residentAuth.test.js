@@ -688,6 +688,6 @@ test('http accept uses authenticated resident user id', async () => {
   await harness.handleRequest(req, res);
 
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: 'call-1' });
+  assert.deepEqual(JSON.parse(res.body), { status: 'accepted', callId: 'call-1', apartmentId: 'apt-1' });
   assert.deepEqual(harness.httpAcceptCalls, [{ intercomId: 'intercom-1', userId: 'user-1' }]);
 });

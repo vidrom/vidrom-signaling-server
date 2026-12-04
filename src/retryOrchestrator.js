@@ -182,6 +182,11 @@ async function retryUnackedDevices(callId, delaySec) {
        FROM call_delivery_attempts cda
        WHERE cda.call_id = $1
          AND cda.delivery_state = 'push-sent'
+         AND NOT EXISTS (
+           SELECT 1 FROM call_delivery_attempts declined
+           WHERE declined.call_id = cda.call_id AND declined.user_id = cda.user_id
+             AND declined.delivery_state = 'declined'
+         )
          AND cda.attempt_number = (
            SELECT MAX(cda2.attempt_number) FROM call_delivery_attempts cda2
            WHERE cda2.call_id = cda.call_id AND cda2.device_token = cda.device_token

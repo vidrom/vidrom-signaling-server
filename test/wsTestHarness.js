@@ -139,11 +139,11 @@ function createConnectionStateMock() {
       }
       return null;
     },
-    addHomeClient(apartmentId, connId, ws, buildingId) {
+    addHomeClient(apartmentId, connId, ws, buildingId, userId = null) {
       if (!homeClients.has(apartmentId)) {
         homeClients.set(apartmentId, new Map());
       }
-      homeClients.get(apartmentId).set(connId, { ws, buildingId });
+      homeClients.get(apartmentId).set(connId, { ws, buildingId, userId });
     },
     removeHomeClient(apartmentId, connId) {
       const apt = homeClients.get(apartmentId);
