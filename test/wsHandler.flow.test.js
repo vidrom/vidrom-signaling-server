@@ -305,6 +305,54 @@ test('watch start and watch end relay cleanly and clear watch state', async () =
   assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
 });
 
+test('a watch sent right behind register is handled once the registration has finished', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2'],
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+
+  // The home app sends both on a new connection without waiting for "registered".
+  const registering = homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  const watching = homeWs.emitMessage(signalingContract.homeToServer.watch());
+  await Promise.all([registering, watching]);
+  await flushAsync();
+
+  assert.deepEqual(homeWs.sentMessages, [{ type: 'registered', role: 'home' }]);
+  assert.deepEqual(intercomWs.sentMessages.at(-1), signalingContract.serverToIntercom.watch());
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').acceptedBy, 'connection-2');
+});
+
+test('register, decline and disconnect in one burst still relay the decline to the intercom', async () => {
+  const harness = createWsHandlerHarness({
+    uuidValues: ['connection-1', 'connection-2', 'call-1'],
+  });
+
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await intercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-1' }));
+  await flushAsync(2);
+
+  // A phone woken by push connects, declines and closes its socket right away.
+  const registering = homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  const declining = homeWs.emitMessage(signalingContract.homeToServer.decline({ callId: 'call-1' }));
+  const closing = homeWs.emitClose();
+  await Promise.all([registering, declining, closing]);
+  await flushAsync(2);
+
+  assert.ok(!homeWs.sentMessages.some((message) => message.type === 'error'));
+  assert.deepEqual(intercomWs.sentMessages.at(-1), signalingContract.serverToIntercom.decline());
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1'), null);
+  assert.equal(harness.connectionStateMock.getHomeClients('apt-1').size, 0);
+});
+
 test('an incoming ring preempts an active watch and still reaches the same home connection', async () => {
   const harness = createWsHandlerHarness({
     uuidValues: ['connection-1', 'connection-2', 'call-1'],

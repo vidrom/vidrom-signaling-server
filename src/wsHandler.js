@@ -28,6 +28,9 @@ const { resolveRingTimeoutSec, getRingTimeoutMs } = require('./ringTimeout');
 const MAX_CALL_DURATION_MS = 60_000;
 const callDurationTimers = new Map(); // intercomDeviceId → timeout
 
+// How long disconnect cleanup waits for a connection's in-progress messages.
+const CLOSE_CLEANUP_MAX_WAIT_MS = 10_000;
+
 async function upsertDeviceHealthSignal({
   deviceToken,
   tokenType,
@@ -1158,13 +1161,23 @@ function handleConnection(ws) {
     }
   }
 
+  // Messages from one connection are handled one at a time, in arrival order.
+  // Handlers wait on the database, so a message that arrives while an earlier one
+  // is still in progress (the home app sends "watch" right behind "register")
+  // would otherwise run against half-updated connection state and be rejected.
   // A failure while handling one message (e.g. a rejected DB write) must stay
   // contained: an unhandled rejection terminates the process and drops every call.
-  ws.on('message', (data) => handleMessage(data).catch((err) => {
-    console.error(`[${id}] Error handling message:`, err.message);
-  }));
+  let messageQueue = Promise.resolve();
+  ws.on('message', (data) => {
+    messageQueue = messageQueue
+      .then(() => handleMessage(data))
+      .catch((err) => {
+        console.error(`[${id}] Error handling message:`, err.message);
+      });
+    return messageQueue;
+  });
 
-  ws.on('close', () => {
+  function handleClose() {
     console.log(`[${id}] Disconnected (role: ${role})`);
 
     if (role === 'intercom') {
@@ -1235,6 +1248,24 @@ function handleConnection(ws) {
       // ringing from push. The ring continues until a resident accepts, every
       // connected client explicitly declines, or it times out.
     }
+  }
+
+  // Disconnect cleanup runs after the messages that arrived before the close (a
+  // client may send "decline" or "hangup" and close at once), but it does not
+  // wait indefinitely on one that is stuck.
+  ws.on('close', () => {
+    let waitTimer;
+    const waitLimit = new Promise((resolve) => {
+      waitTimer = setTimeout(resolve, CLOSE_CLEANUP_MAX_WAIT_MS);
+    });
+    return Promise.race([messageQueue, waitLimit])
+      .then(() => {
+        clearTimeout(waitTimer);
+        handleClose();
+      })
+      .catch((err) => {
+        console.error(`[${id}] Error handling disconnect:`, err.message);
+      });
   });
 
   ws.on('error', (err) => {
