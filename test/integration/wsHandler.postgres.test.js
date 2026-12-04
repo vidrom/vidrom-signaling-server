@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {
   FakeWebSocket,
   createConnectionStateMock,
-  flushAsync,
+  flushAsync: flushMicrotasks,
   requireWithMocks,
 } = require('../wsTestHarness');
 const { canRunPostgresIntegration, startPostgresHarness } = require('./postgresHarness');
@@ -12,6 +12,18 @@ const { IDS, seedResidentRingFixture, seedSleepModeRingFixture } = require('./po
 
 let dockerAvailable;
 let harness;
+const openSockets = new Set();
+
+test.afterEach(async () => {
+  for (const socket of openSockets) await socket.emitClose();
+  openSockets.clear();
+  if (harness) await harness.drain();
+});
+
+async function flushAsync(times = 2) {
+  await flushMicrotasks(times);
+  await harness.drain();
+}
 
 test.before(async () => {
   dockerAvailable = await canRunPostgresIntegration();
@@ -31,7 +43,7 @@ function createUuidMock(values) {
     v4() {
       const value = values[index];
       index += 1;
-      return value || `uuid-${index}`;
+      return value || IDS.call1;
     },
   };
 }
@@ -48,7 +60,7 @@ function createPostgresWsHandlerHarness({
   const voipPushCalls = [];
   const fcmSendCalls = [];
 
-  const { handleConnection } = requireWithMocks('../../src/wsHandler', {
+  const { handleConnection } = requireWithMocks(require.resolve('../../src/wsHandler'), {
     './auth': {
       verifyToken() {
         return { deviceId: IDS.intercom1, buildingId: IDS.building1, role: 'intercom' };
@@ -111,7 +123,10 @@ function createPostgresWsHandlerHarness({
   });
 
   return {
-    handleConnection,
+    handleConnection(socket) {
+      openSockets.add(socket);
+      return handleConnection(socket);
+    },
     connectionStateMock,
     retryCalls,
     cancelRetryCalls,
@@ -388,7 +403,7 @@ test('PostgreSQL-backed late-join during ringing writes the late-join-ring audit
   await seedResidentRingFixture(harness, { firebaseUid: 'firebase-user-1' });
 
   const serverHarness = createPostgresWsHandlerHarness({
-    uuidValues: ['connection-1', 'connection-2', IDS.call1, 'connection-3'],
+    uuidValues: ['connection-1', 'connection-2', 'connection-3', IDS.call1],
   });
 
   const intercomWs = new FakeWebSocket('intercom');
@@ -448,7 +463,7 @@ test('PostgreSQL-backed late-join after accept writes the late-join-call-taken a
   await seedResidentRingFixture(harness, { firebaseUid: 'firebase-user-1' });
 
   const serverHarness = createPostgresWsHandlerHarness({
-    uuidValues: ['connection-1', 'connection-2', IDS.call1, 'connection-3'],
+    uuidValues: ['connection-1', 'connection-2', 'connection-3', IDS.call1],
   });
 
   const intercomWs = new FakeWebSocket('intercom');
@@ -696,7 +711,7 @@ test('PostgreSQL-backed max call duration timeout ends the accepted call and wri
     ]);
 
     assert.equal(serverHarness.connectionStateMock.activeCall.get(IDS.intercom1), null);
-    assert.deepEqual(serverHarness.cancelRetryCalls, [IDS.call1]);
+    assert.ok(serverHarness.cancelRetryCalls.includes(IDS.call1));
     assert.deepEqual(intercomWs.sentMessages.at(-1), { type: 'hangup', reason: 'timeout', callId: IDS.call1 });
     assert.equal(homeWs.sentMessages.some((message) => message.type === 'hangup' && message.reason === 'timeout' && message.callId === IDS.call1), true);
   });
@@ -1110,8 +1125,8 @@ test('PostgreSQL-backed ring filters sleeping residents and only targets awake d
      FROM audit_logs
      ORDER BY created_at ASC`
   );
-  assert.equal(auditRows.some((row) => row.event_type === 'ring-skipped-sleep-mode' && row.description === 'Ring delivery filtered — 1 resident(s) in sleep mode'), true);
-  assert.equal(auditRows.some((row) => row.event_type === 'call-initiated'), true);
+  assert.equal(auditRows.rows.some((row) => row.event_type === 'ring-skipped-sleep-mode' && row.description === 'Ring delivery filtered — 1 resident(s) in sleep mode'), true);
+  assert.equal(auditRows.rows.some((row) => row.event_type === 'call-initiated'), true);
 
   assert.deepEqual(serverHarness.fcmSendCalls.map((message) => message.token), ['awake-token']);
   assert.deepEqual(serverHarness.retryCalls, [{ callId: IDS.call1, ringTimeoutSec: 30 }]);

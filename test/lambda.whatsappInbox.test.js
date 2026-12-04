@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 
 const { requireWithMocks } = require('./wsTestHarness');
 
-function loadInbox(items, lastEvaluatedKey = null) {
+function loadInbox(items, pages = []) {
   let scanInput = null;
+  let pageIndex = 0;
   class ScanCommand {
     constructor(input) {
       this.input = input;
@@ -21,7 +22,8 @@ function loadInbox(items, lastEvaluatedKey = null) {
           return {
             async send(command) {
               scanInput = command.input;
-              return { Items: items, LastEvaluatedKey: lastEvaluatedKey };
+              const page = pageIndex++;
+              return { Items: page === 0 ? items : pages[page - 1], LastEvaluatedKey: page < pages.length ? { messageId: `page-${page + 1}` } : undefined };
             },
           };
         },
@@ -72,6 +74,18 @@ test('WhatsApp inbox returns newest matching messages with public fields only', 
     }],
     hasMore: false,
   });
+});
+
+test('WhatsApp inbox searches every scan page before selecting the newest results', async () => {
+  const { inbox, getScanInput } = loadInbox([
+    { messageId: 'old', status: 'answered', createdAt: '2026-01-01T00:00:00.000Z' },
+  ], [[], [
+    { messageId: 'newest', status: 'answered', createdAt: '2026-12-04T00:00:00.000Z' },
+  ]]);
+  const result = await inbox.listWhatsAppMessages({ limit: '1' });
+  assert.equal(result.messages[0].messageId, 'newest');
+  assert.equal(result.hasMore, true);
+  assert.deepEqual(getScanInput().ExclusiveStartKey, { messageId: 'page-2' });
 });
 
 test('WhatsApp inbox caps results and reports additional records', async () => {

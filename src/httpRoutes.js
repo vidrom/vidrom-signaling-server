@@ -211,6 +211,9 @@ async function upsertDeviceHealthSignal({
   lastTokenRefresh,
   lastAckAt,
   lastCallAckEvent,
+  lastSuccessfulPush,
+  lastPushFailure,
+  lastPushError,
 }) {
   if (!deviceToken || !tokenType) return;
   const existingResult = await query(
@@ -223,9 +226,9 @@ async function upsertDeviceHealthSignal({
     user_id: userId || existing?.user_id || null,
     apartment_id: apartmentId || existing?.apartment_id || null,
     platform: platform || existing?.platform || (tokenType === 'voip' ? 'ios' : 'android'),
-    last_successful_push: existing?.last_successful_push || null,
-    last_push_failure: existing?.last_push_failure || null,
-    last_push_error: existing?.last_push_error || null,
+    last_successful_push: lastSuccessfulPush !== undefined ? lastSuccessfulPush : existing?.last_successful_push || null,
+    last_push_failure: lastPushFailure !== undefined ? lastPushFailure : existing?.last_push_failure || null,
+    last_push_error: lastPushError !== undefined ? lastPushError : existing?.last_push_error || null,
     last_token_refresh: lastTokenRefresh || existing?.last_token_refresh || null,
     last_ack_at: lastAckAt || existing?.last_ack_at || null,
     last_call_ack_event: lastCallAckEvent || existing?.last_call_ack_event || null,
@@ -343,7 +346,7 @@ async function handleRequest(req, res) {
       const callInfo = activeCall.getByApartment(requestedApartmentId);
       if (callInfo) {
         // Don't relay decline if someone already accepted the call
-        if (callInfo.acceptedBy) {
+        if (callInfo.acceptedBy || callInfo.httpAcceptedBy || callInfo.type === 'watch' || (body.callId && body.callId !== callInfo.callId)) {
           console.log(`[HTTP] Decline ignored — call already accepted (accepted=${redactId(String(callInfo.acceptedBy))})`);
         } else {
           clearPendingRing(callInfo.apartmentId);
@@ -352,6 +355,29 @@ async function handleRequest(req, res) {
           if (intercom && intercom.ws.readyState === 1) {
             intercom.ws.send(JSON.stringify({ type: 'decline' }));
             console.log(`[HTTP] Decline relayed to intercom=${redactId(callInfo.intercomDeviceId)}`);
+          }
+          if (callInfo.callId) {
+            cancelRetries(callInfo.callId);
+            await query("UPDATE calls SET status = 'rejected', ended_at = NOW(), updated_at = NOW() WHERE id = $1 AND status = 'calling'", [callInfo.callId]);
+            await query("INSERT INTO audit_logs (event_type, building_id, apartment_id, intercom_id, call_id, user_id, description) VALUES ('call-rejected', (SELECT building_id FROM calls WHERE id = $1), $2, $3, $1, $4, 'Call declined via HTTP')", [callInfo.callId, callInfo.apartmentId, callInfo.intercomDeviceId, resident.userId]);
+            sendToApartment(callInfo.apartmentId, { type: 'hangup', callId: callInfo.callId });
+            const rung = await query(
+              `SELECT DISTINCT dt.token, dt.token_type FROM device_tokens dt
+               JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $2
+               WHERE dt.apartment_id = $1`,
+              [callInfo.apartmentId, callInfo.callId]
+            );
+            await Promise.all(rung.rows.map(async (row) => {
+              try {
+                if (row.token_type === 'voip' && isAPNsReady()) {
+                  await sendVoipPush(row.token, 'call-ended', { type: 'call-ended', callId: callInfo.callId });
+                } else if (row.token_type === 'fcm') {
+                  await admin.messaging().send({ token: row.token, data: { type: 'call-ended', callId: callInfo.callId }, android: { priority: 'high' } });
+                }
+              } catch (error) {
+                console.error('[HTTP] decline cancellation push failed:', summarizeError(error));
+              }
+            }));
           }
         }
       } else {
@@ -382,10 +408,6 @@ async function handleRequest(req, res) {
          ON CONFLICT (token, token_type) DO UPDATE SET apartment_id = $1, user_id = $2, platform = $4, updated_at = NOW()`,
         [resident.primaryApartmentId, resident.userId, token, platform || 'android']
       );
-      await query(
-        "DELETE FROM device_tokens WHERE user_id = $1 AND token_type = 'fcm' AND token != $2",
-        [resident.userId, token]
-      );
       await upsertDeviceHealthSignal({
         deviceToken: token,
         tokenType: 'fcm',
@@ -409,10 +431,6 @@ async function handleRequest(req, res) {
          VALUES ($1, $2, $3, 'voip', 'ios', NOW())
          ON CONFLICT (token, token_type) DO UPDATE SET apartment_id = $1, user_id = $2, updated_at = NOW()`,
         [resident.primaryApartmentId, resident.userId, token]
-      );
-      await query(
-        "DELETE FROM device_tokens WHERE user_id = $1 AND token_type = 'voip' AND token != $2",
-        [resident.userId, token]
       );
       await upsertDeviceHealthSignal({
         deviceToken: token,
@@ -740,6 +758,10 @@ async function handleRequest(req, res) {
       if (!resident) return;
 
       // Look up current call status
+      const acceptBody = await readBody(req);
+      const acceptingTokens = Array.isArray(acceptBody.deviceTokens)
+        ? acceptBody.deviceTokens.filter((token) => typeof token === 'string' && token.length > 0).slice(0, 4)
+        : [];
       const callResult = await query('SELECT id, status, apartment_id, intercom_id, building_id FROM calls WHERE id = $1', [callId]);
       if (callResult.rows.length === 0) { json(res, { error: 'Call not found' }, 404); return; }
       const callRow = callResult.rows[0];
@@ -804,8 +826,11 @@ async function handleRequest(req, res) {
         const tokenResult = await query(
           `SELECT DISTINCT dt.token, dt.token_type, dt.platform, dt.user_id FROM device_tokens dt
            JOIN call_delivery_attempts cda ON cda.device_token = dt.token AND cda.call_id = $3
-           WHERE dt.apartment_id = $1 AND (dt.user_id IS NULL OR dt.user_id <> $2)`,
-          [callRow.apartment_id, resident.userId, callId]
+           WHERE dt.apartment_id = $1 AND (
+             dt.user_id IS NULL OR dt.user_id <> $2 OR
+             (cardinality($4::text[]) > 0 AND NOT (dt.token = ANY($4::text[])))
+           )`,
+          [callRow.apartment_id, resident.userId, callId, acceptingTokens]
         );
         for (const row of tokenResult.rows) {
           if (row.token_type === 'voip' && isAPNsReady()) {

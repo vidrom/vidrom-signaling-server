@@ -21,7 +21,7 @@ test.after(async () => {
 });
 
 function loadAdminRoutes() {
-  return requireWithMocks('../../lambda/adminRoutes', {
+  return requireWithMocks(require.resolve('../../lambda/adminRoutes'), {
     './db': {
       query: harness.query.bind(harness),
     },
@@ -679,7 +679,7 @@ test('PostgreSQL-backed admin user lifecycle plus listing and removal routes per
     },
   ]);
   assert.deepEqual(
-    users.map((row) => ({ email: row.email, role: row.role, name: row.name })),
+    users.map((row) => ({ email: row.email, role: row.role, name: row.name })).sort((a, b) => a.email.localeCompare(b.email)),
     [
       { email: 'admin.two@example.com', role: 'admin', name: 'Admin Two Updated' },
       { email: 'manager@example.com', role: 'manager', name: 'Manager One' },

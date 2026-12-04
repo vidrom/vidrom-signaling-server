@@ -216,7 +216,7 @@ async function retryUnackedDevices(callId, delaySec) {
       const newAttempt = row.attempt_number + 1;
 
       // Insert new delivery attempt row
-      query(
+      await query(
         `INSERT INTO call_delivery_attempts (call_id, user_id, device_token, token_type, platform, delivery_state, attempt_number)
          VALUES ($1, $2, $3, $4, $5, 'queued', $6)`,
         [callId, row.user_id, row.device_token, row.token_type, row.platform, newAttempt]

@@ -533,7 +533,7 @@ function handleConnection(ws) {
 
           // Insert delivery attempt rows for each device
           for (const row of tokenResult.rows) {
-            query(
+            await query(
               `INSERT INTO call_delivery_attempts (call_id, user_id, device_token, token_type, platform, delivery_state)
                VALUES ($1, $2, $3, $4, $5, 'queued')`,
               [callId, row.user_id || null, row.token, row.token_type, row.platform || (row.token_type === 'voip' ? 'ios' : 'android')]

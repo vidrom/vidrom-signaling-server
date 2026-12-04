@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
 
 const { requireWithMocks } = require('../wsTestHarness');
 const { canRunPostgresIntegration, startPostgresHarness } = require('./postgresHarness');
@@ -22,22 +22,11 @@ test.after(async () => {
 });
 
 function createRequest({ method = 'GET', url = '/', headers = {}, body, rawBody } = {}) {
-  const req = new EventEmitter();
+  const payload = rawBody !== undefined ? rawBody : body === undefined ? '' : JSON.stringify(body);
+  const req = Readable.from([Buffer.from(payload)]);
   req.method = method;
   req.url = url;
   req.headers = headers;
-
-  process.nextTick(() => {
-    if (rawBody !== undefined) {
-      req.emit('data', Buffer.from(rawBody));
-      req.emit('end');
-      return;
-    }
-    if (body !== undefined) {
-      req.emit('data', Buffer.from(JSON.stringify(body)));
-    }
-    req.emit('end');
-  });
 
   return req;
 }
@@ -64,6 +53,7 @@ async function flushAsync(times = 2) {
   for (let index = 0; index < times; index += 1) {
     await new Promise((resolve) => setImmediate(resolve));
   }
+  await harness.drain();
 }
 
 function createHandleRequestHarness(authModule, options = {}) {
@@ -91,7 +81,7 @@ function createHandleRequestHarness(authModule, options = {}) {
     httpAcceptedBy: null,
   };
 
-  const { handleRequest } = requireWithMocks('../../src/httpRoutes', {
+  const { handleRequest } = requireWithMocks(require.resolve('../../src/httpRoutes'), {
     './auth': {
       generateDeviceToken() {
         return 'device-token';
@@ -131,8 +121,9 @@ function createHandleRequestHarness(authModule, options = {}) {
       },
       activeCall: {
         getByApartment() {
-          return null;
+          return options.declineCall || null;
         },
+        clear() {},
         httpAccept(_intercomId, userId) {
           activeCallState.acceptedBy = `http:${userId}`;
           activeCallState.httpAcceptedBy = userId;
@@ -182,7 +173,7 @@ function createHandleRequestHarness(authModule, options = {}) {
 }
 
 function createResidentAuthModule() {
-  return requireWithMocks('../../src/auth', {
+  return requireWithMocks(require.resolve('../../src/auth'), {
     'firebase-admin': {
       auth() {
         return {
@@ -239,7 +230,7 @@ test('PostgreSQL-backed resolve-apartment returns the authenticated resident apa
   });
 });
 
-test('PostgreSQL-backed register-fcm-token persists server-derived ownership and removes stale tokens', async (t) => {
+test('PostgreSQL-backed register-fcm-token persists server-derived ownership without unregistering another phone', async (t) => {
   if (!dockerAvailable) {
     t.skip('Docker/container runtime unavailable for PostgreSQL-backed integration test');
     return;
@@ -285,6 +276,13 @@ test('PostgreSQL-backed register-fcm-token persists server-derived ownership and
       token: 'new-token',
       token_type: 'fcm',
       platform: 'ios',
+    },
+    {
+      apartment_id: IDS.apartment2,
+      user_id: IDS.residentUser,
+      token: 'old-token',
+      token_type: 'fcm',
+      platform: 'android',
     },
   ]);
 
@@ -450,18 +448,20 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
   }
 
   await seedResidentCallFixture(harness, { firebaseUid: 'firebase-user-1', callStatus: 'calling' });
+  await harness.query("INSERT INTO users (id, email, name, role) VALUES ($1, 'other@example.com', 'Other Resident', 'resident')", [IDS.residentUser2]);
+  await harness.query('INSERT INTO apartment_residents (apartment_id, user_id) VALUES ($1, $2)', [IDS.apartment1, IDS.residentUser2]);
   await harness.query(
     `INSERT INTO device_tokens (apartment_id, user_id, token, token_type, platform, updated_at)
      VALUES ($1, $2, 'dead-http-fcm', 'fcm', 'android', NOW()),
             ($1, $2, 'dead-http-voip', 'voip', 'ios', NOW())`,
-    [IDS.apartment1, IDS.residentUser]
+    [IDS.apartment1, IDS.residentUser2]
   );
   // call-taken only goes to devices that were rung for this call.
   await harness.query(
     `INSERT INTO call_delivery_attempts (call_id, user_id, device_token, token_type, platform, delivery_state)
      VALUES ($1, $2, 'dead-http-fcm', 'fcm', 'android', 'push-sent'),
             ($1, $2, 'dead-http-voip', 'voip', 'ios', 'push-sent')`,
-    [IDS.call1, IDS.residentUser]
+    [IDS.call1, IDS.residentUser2]
   );
 
   const authModule = createResidentAuthModule();
@@ -503,7 +503,7 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
     {
       device_token: 'dead-http-fcm',
       token_type: 'fcm',
-      user_id: IDS.residentUser,
+      user_id: IDS.residentUser2,
       apartment_id: IDS.apartment1,
       last_push_error: 'gone',
       has_failure: true,
@@ -511,7 +511,7 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
     {
       device_token: 'dead-http-voip',
       token_type: 'voip',
-      user_id: IDS.residentUser,
+      user_id: IDS.residentUser2,
       apartment_id: IDS.apartment1,
       last_push_error: 'BadDeviceToken',
       has_failure: true,
@@ -520,6 +520,30 @@ test('PostgreSQL-backed HTTP accept cleanup deletes stale FCM and VoIP tokens du
 
   assert.deepEqual(routeHarness.state.fcmSendCalls.map((message) => message.token), ['dead-http-fcm']);
   assert.deepEqual(routeHarness.state.voipPushCalls.map((args) => args[0]), ['dead-http-voip']);
+});
+
+test('PostgreSQL-backed HTTP decline cancels rung phones, persists rejection, and ignores stale declines', async (t) => {
+  if (!dockerAvailable) { t.skip('PostgreSQL runtime unavailable'); return; }
+  await seedResidentCallFixture(harness);
+  await harness.query("INSERT INTO device_tokens (apartment_id, user_id, token, token_type, platform) VALUES ($1, $2, 'sibling-voip', 'voip', 'ios')", [IDS.apartment1, IDS.residentUser]);
+  await harness.query("INSERT INTO call_delivery_attempts (call_id, user_id, device_token, token_type, platform, delivery_state) VALUES ($1, $2, 'sibling-voip', 'voip', 'ios', 'push-sent')", [IDS.call1, IDS.residentUser]);
+  const route = createHandleRequestHarness(createResidentAuthModule(), {
+    isAPNsReady: true,
+    declineCall: { type: 'call', callId: IDS.call1, apartmentId: IDS.apartment1, intercomDeviceId: IDS.intercom1 },
+  });
+  const sendDecline = async (callId) => {
+    const res = createResponse();
+    await route.handleRequest(createRequest({ method: 'POST', url: '/decline', headers: { authorization: 'Bearer resident-token' }, body: { callId, apartmentId: IDS.apartment1 } }), res);
+    assert.equal(res.statusCode, 200);
+  };
+  await sendDecline(IDS.apartment2);
+  assert.deepEqual(route.state.intercomMessages, []);
+  await sendDecline(IDS.call1);
+  assert.deepEqual(route.state.intercomMessages, [{ type: 'decline' }]);
+  assert.deepEqual(route.state.canceledRetries, [IDS.call1]);
+  assert.deepEqual(route.state.voipPushCalls[0].slice(0, 3), ['sibling-voip', 'call-ended', { type: 'call-ended', callId: IDS.call1 }]);
+  assert.equal((await harness.query('SELECT status FROM calls WHERE id = $1', [IDS.call1])).rows[0].status, 'rejected');
+  assert.equal((await harness.query("SELECT id FROM audit_logs WHERE event_type = 'call-rejected' AND call_id = $1", [IDS.call1])).rowCount, 1);
 });
 
 test('PostgreSQL-backed HTTP accept timeout reverts the call, writes audit state, and clears the in-memory reservation', async (t) => {

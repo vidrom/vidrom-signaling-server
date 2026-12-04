@@ -28,7 +28,7 @@ test('PostgreSQL-backed resident auth resolves real apartment scope from the sch
 
   await seedResidentFixture(harness, { firebaseUid: 'firebase-user-1' });
 
-  const authModule = requireWithMocks('../../src/auth', {
+  const authModule = requireWithMocks(require.resolve('../../src/auth'), {
     'firebase-admin': {
       auth() {
         return {
@@ -66,7 +66,7 @@ test('PostgreSQL-backed resident auth backfills firebase_uid on verified email f
 
   await seedResidentFixture(harness, { firebaseUid: null });
 
-  const authModule = requireWithMocks('../../src/auth', {
+  const authModule = requireWithMocks(require.resolve('../../src/auth'), {
     'firebase-admin': {
       auth() {
         return {
@@ -103,7 +103,7 @@ test('PostgreSQL-backed admin auth backfills google_subject on verified email fa
 
   await seedOperatorFixture(harness, { role: 'admin', googleSubject: null, email: 'admin@example.com' });
 
-  const adminAuthModule = requireWithMocks('../../lambda/adminAuth', {
+  const adminAuthModule = requireWithMocks(require.resolve('../../lambda/adminAuth'), {
     'google-auth-library': {
       OAuth2Client: class MockOAuth2Client {
         async verifyIdToken() {
@@ -143,7 +143,7 @@ test('PostgreSQL-backed management auth loads assigned building scope from the r
 
   await seedOperatorFixture(harness, { role: 'manager', googleSubject: 'google-subject-manager-1', email: 'manager@example.com' });
 
-  const adminAuthModule = requireWithMocks('../../lambda/adminAuth', {
+  const adminAuthModule = requireWithMocks(require.resolve('../../lambda/adminAuth'), {
     'google-auth-library': {
       OAuth2Client: class MockOAuth2Client {
         async verifyIdToken() {

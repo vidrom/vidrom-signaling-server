@@ -1,13 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
 
-const { FakeWebSocket, flushAsync, requireWithMocks } = require('../wsTestHarness');
+const { FakeWebSocket, flushAsync: flushMicrotasks, requireWithMocks } = require('../wsTestHarness');
 const { canRunPostgresIntegration, startPostgresHarness } = require('./postgresHarness');
 const { IDS, seedResidentCallFixture } = require('./postgresFixtures');
 
 let dockerAvailable;
 let harness;
+
+async function flushAsync(times = 2) {
+  await flushMicrotasks(times);
+  await harness.drain();
+}
 
 test.before(async () => {
   dockerAvailable = await canRunPostgresIntegration();
@@ -22,17 +27,10 @@ test.after(async () => {
 });
 
 function createRequest({ method = 'GET', url = '/', headers = {}, body } = {}) {
-  const req = new EventEmitter();
+  const req = Readable.from([Buffer.from(body === undefined ? '' : JSON.stringify(body))]);
   req.method = method;
   req.url = url;
   req.headers = headers;
-
-  process.nextTick(() => {
-    if (body !== undefined) {
-      req.emit('data', Buffer.from(JSON.stringify(body)));
-    }
-    req.emit('end');
-  });
 
   return req;
 }
@@ -56,7 +54,7 @@ function createResponse() {
 }
 
 function createResidentAuthModule() {
-  return requireWithMocks('../../src/auth', {
+  return requireWithMocks(require.resolve('../../src/auth'), {
     'firebase-admin': {
       auth() {
         return {
@@ -78,7 +76,7 @@ function createResidentAuthModule() {
 }
 
 function createAckRouteHarness(authModule) {
-  const { handleRequest } = requireWithMocks('../../src/httpRoutes', {
+  const { handleRequest } = requireWithMocks(require.resolve('../../src/httpRoutes'), {
     './auth': {
       generateDeviceToken() {
         return 'device-token';
@@ -153,7 +151,7 @@ function createRetryOrchestratorHarness({
   const fcmSendCalls = [];
   const voipPushCalls = [];
 
-  const orchestrator = requireWithMocks('../../src/retryOrchestrator', {
+  const orchestrator = requireWithMocks(require.resolve('../../src/retryOrchestrator'), {
     './db': {
       query: harness.query.bind(harness),
     },

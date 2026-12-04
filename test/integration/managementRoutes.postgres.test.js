@@ -28,7 +28,7 @@ test.after(async () => {
 });
 
 function loadManagementRoutes() {
-  return requireWithMocks('../../lambda/managementRoutes', {
+  return requireWithMocks(require.resolve('../../lambda/managementRoutes'), {
     './db': {
       query: harness.query.bind(harness),
     },

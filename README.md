@@ -36,6 +36,15 @@ Run tests:
 npm test
 ```
 
+Run the PostgreSQL integration suite without Docker using `npm run test:integration:local`.
+It starts isolated, temporary PostgreSQL 16 instances, replays the production
+migrations and removes test data on exit. The existing `npm run test:integration`
+continues to use Docker. Never point either suite at a production database.
+
+Migration 016 preserves audit records when an apartment is deleted by clearing
+only their apartment reference. Apply it through the normal reviewed migration
+process before deploying code that relies on that behavior.
+
 ## Runtime Config Contract
 
 `src/startupConfig.js` is the source of truth for required runtime configuration.
