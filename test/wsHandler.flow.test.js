@@ -353,6 +353,23 @@ test('register, decline and disconnect in one burst still relay the decline to t
   assert.equal(harness.connectionStateMock.getHomeClients('apt-1').size, 0);
 });
 
+test('a delayed decline cannot end an accepted call or a different pending ring', async () => {
+  const harness = createWsHandlerHarness({ uuidValues: ['connection-1', 'connection-2', 'call-1'] });
+  const intercomWs = new FakeWebSocket('intercom');
+  const homeWs = new FakeWebSocket('home');
+  harness.handleConnection(intercomWs);
+  harness.handleConnection(homeWs);
+  await intercomWs.emitMessage({ type: 'register', role: 'intercom', token: 'valid-token' });
+  await homeWs.emitMessage({ type: 'register', role: 'home', apartmentId: 'apt-1', token: 'resident-token' });
+  await intercomWs.emitMessage(signalingContract.intercomToServer.ring({ apartmentId: 'apt-1' }));
+  await homeWs.emitMessage({ type: 'decline', callId: 'older-call' });
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').declinedBy.size, 0);
+  await homeWs.emitMessage({ type: 'accept', callId: 'call-1' });
+  await homeWs.emitMessage({ type: 'decline', callId: 'call-1' });
+  assert.equal(harness.connectionStateMock.activeCall.get('intercom-1').acceptedBy, 'connection-2');
+  assert.ok(!intercomWs.sentMessages.some((message) => message.type === 'decline'));
+});
+
 test('an incoming ring preempts an active watch and still reaches the same home connection', async () => {
   const harness = createWsHandlerHarness({
     uuidValues: ['connection-1', 'connection-2', 'call-1'],

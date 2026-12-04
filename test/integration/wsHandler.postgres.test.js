@@ -528,6 +528,7 @@ test('PostgreSQL-backed all-resident decline marks the call rejected and writes 
   }
 
   await seedResidentRingFixture(harness, { firebaseUid: 'firebase-user-1' });
+  await harness.query("INSERT INTO device_tokens (apartment_id, user_id, token, token_type, platform) VALUES ($1, $2, 'push-only-phone', 'fcm', 'android')", [IDS.apartment1, IDS.residentUser]);
 
   const serverHarness = createPostgresWsHandlerHarness({
     uuidValues: ['connection-1', 'connection-2', 'connection-3', IDS.call1],
@@ -580,6 +581,7 @@ test('PostgreSQL-backed all-resident decline marks the call rejected and writes 
   assert.deepEqual(serverHarness.cancelRetryCalls, [IDS.call1]);
   assert.equal(serverHarness.connectionStateMock.activeCall.get(IDS.intercom1), null);
   assert.equal(intercomWs.sentMessages.some((message) => message.type === 'decline'), true);
+  assert.ok(serverHarness.fcmSendCalls.some((message) => message.token === 'push-only-phone' && message.data.type === 'call-ended' && message.data.callId === IDS.call1));
 });
 
 test('PostgreSQL-backed accepted-home disconnect ends the call and writes audit state', async (t) => {

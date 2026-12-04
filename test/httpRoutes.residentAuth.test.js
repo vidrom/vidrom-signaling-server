@@ -452,7 +452,7 @@ test('register-fcm-token stores server-derived resident ownership', async () => 
   const insertCall = harness.queryCalls.find(({ sql }) => sql.includes('INSERT INTO device_tokens'));
   assert.deepEqual(insertCall.params, ['apt-1', 'user-1', 'fcm-token', 'ios']);
   const deleteCall = harness.queryCalls.find(({ sql }) => sql.includes('DELETE FROM device_tokens'));
-  assert.deepEqual(deleteCall.params, ['user-1', 'fcm-token']);
+  assert.equal(deleteCall, undefined, 'registration must not unregister other devices');
 });
 
 test('register-fcm-token cannot delete another resident token rows', async () => {
@@ -484,7 +484,7 @@ test('register-fcm-token cannot delete another resident token rows', async () =>
   await harness.handleRequest(req, res);
 
   const deleteCall = harness.queryCalls.find(({ sql }) => sql.includes('DELETE FROM device_tokens'));
-  assert.deepEqual(deleteCall.params, ['user-1', 'fcm-token']);
+  assert.equal(deleteCall, undefined, 'registration must not delete any other token rows');
 });
 
 test('unregister-device-tokens removes only the signed-in resident\'s rows for the given tokens', async () => {

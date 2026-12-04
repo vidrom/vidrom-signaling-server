@@ -793,6 +793,7 @@ function handleConnection(ws) {
         if (!call) break;
         if (!residentHasApartmentAccess(residentContext, call.apartmentId)) break;
 
+        if (!isUnansweredRing(call) || (message.callId && message.callId !== call.callId)) break;
         activeCall.decline(targetIntercom, id);
         console.log(`[${id}] Declined call (apartment=${call.apartmentId}, intercom=${targetIntercom})`);
 
@@ -816,6 +817,7 @@ function handleConnection(ws) {
           if (call.callId) {
             query("UPDATE calls SET status = 'rejected', updated_at = NOW() WHERE id = $1", [call.callId]).catch(e => console.error('[DB] decline update calls:', e.message));
             query("INSERT INTO audit_logs (event_type, building_id, apartment_id, intercom_id, call_id, description) VALUES ('call-rejected', (SELECT building_id FROM calls WHERE id = $1), $2, $3, $1, 'All residents declined')", [call.callId, call.apartmentId, targetIntercom]).catch(e => console.error('[DB] decline audit_log:', e.message));
+            sendRingEndedPushes(call.apartmentId, call.callId);
           }
 
           activeCall.clear(targetIntercom);
