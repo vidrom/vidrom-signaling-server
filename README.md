@@ -72,6 +72,7 @@ Optional runtime tuning:
 
 - `NODE_ENV`
 - `APN_PRODUCTION`
+- `APN_ENVIRONMENT_FALLBACK` (default `true`): when APNs rejects a VoIP token with `BadDeviceToken`, retry once through the other APNs environment (sandbox ↔ production) before the token is treated as dead. Lets development-signed iOS builds ring against a production server.
 - `STUN_SERVERS`
 - `TWILIO_NTS_TTL_SECONDS`
 

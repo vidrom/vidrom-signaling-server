@@ -122,6 +122,7 @@ function buildStartupConfig(env = process.env) {
       teamId: env.APN_TEAM_ID || '',
       bundleId: env.APN_BUNDLE_ID || (allowLocalFallbacks ? 'com.vidrom.ai.home' : ''),
       production: parseBoolean(env.APN_PRODUCTION, isProduction),
+      environmentFallback: parseBoolean(env.APN_ENVIRONMENT_FALLBACK, true),
     },
     rtc: {
       ttlSeconds: parsePositiveInt(

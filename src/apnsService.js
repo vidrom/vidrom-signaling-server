@@ -9,7 +9,23 @@ const { buildStartupConfig } = require('./startupConfig');
 const { summarizeError } = require('./logging');
 
 let provider = null;
+// Provider for the opposite APNs environment. Development-signed builds get
+// sandbox tokens, which the production endpoint rejects with BadDeviceToken
+// (and vice versa), so such tokens are retried here before being treated as dead.
+let fallbackProvider = null;
 let bundleId = '';
+
+// token → provider that last accepted it, so later pushes skip the failing hop.
+const MAX_REMEMBERED_TOKENS = 5000;
+const tokenProviders = new Map();
+
+function rememberTokenProvider(token, tokenProvider) {
+  tokenProviders.delete(token);
+  tokenProviders.set(token, tokenProvider);
+  if (tokenProviders.size > MAX_REMEMBERED_TOKENS) {
+    tokenProviders.delete(tokenProviders.keys().next().value);
+  }
+}
 
 function initAPNs({ failFast = false } = {}) {
   const config = buildStartupConfig();
@@ -29,17 +45,22 @@ function initAPNs({ failFast = false } = {}) {
     return false;
   }
 
+  const token = {
+    key: apnsConfig.keyPath,
+    keyId: apnsConfig.keyId,
+    teamId: apnsConfig.teamId,
+  };
+
   try {
-    provider = new apn.Provider({
-      token: {
-        key: apnsConfig.keyPath,
-        keyId: apnsConfig.keyId,
-        teamId: apnsConfig.teamId,
-      },
-      production: apnsConfig.production,
-    });
+    provider = new apn.Provider({ token, production: apnsConfig.production });
+    fallbackProvider = apnsConfig.environmentFallback
+      ? new apn.Provider({ token, production: !apnsConfig.production })
+      : null;
+    tokenProviders.clear();
     bundleId = apnsConfig.bundleId;
-    console.log(`[APNs] VoIP push initialized (${apnsConfig.production ? 'production' : 'sandbox'})`);
+    const env = apnsConfig.production ? 'production' : 'sandbox';
+    const fallbackEnv = apnsConfig.production ? 'sandbox' : 'production';
+    console.log(`[APNs] VoIP push initialized (${env}${fallbackProvider ? `, ${fallbackEnv} fallback` : ''})`);
     return true;
   } catch (err) {
     if (failFast) throw err;
@@ -72,8 +93,28 @@ async function sendVoipPush(voipToken, callerName, payloadOverride, ttlSeconds =
     type: 'incoming-call',
   };
 
+  const first = tokenProviders.get(voipToken) || provider;
+  const result = await sendWith(first, notification, voipToken);
+  if (result.success) {
+    rememberTokenProvider(voipToken, first);
+    return result;
+  }
+
+  const other = first === provider ? fallbackProvider : provider;
+  if (result.reason !== 'BadDeviceToken' || !other) return result;
+
+  const retry = await sendWith(other, notification, voipToken);
+  if (retry.success) {
+    rememberTokenProvider(voipToken, other);
+    return retry;
+  }
+  tokenProviders.delete(voipToken);
+  return result;
+}
+
+async function sendWith(apnProvider, notification, voipToken) {
   try {
-    const result = await provider.send(notification, voipToken);
+    const result = await apnProvider.send(notification, voipToken);
 
     if (result.sent && result.sent.length > 0) {
       return { success: true };
