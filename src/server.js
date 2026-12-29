@@ -5,7 +5,8 @@ const { handleRequest } = require('./httpRoutes');
 const { handleConnection } = require('./wsHandler');
 const { testConnection, query } = require('./db');
 const { initAPNs } = require('./apnsService');
-const { recoverActiveCallsFromDB } = require('./connectionState');
+const { recoverActiveCallsFromDB, intercoms } = require('./connectionState');
+const { createOfflineMonitor, parseThresholdMs } = require('./offlineMonitor');
 const { initializeFirebaseAdmin, validateStartupConfig } = require('./startupConfig');
 
 const startupConfig = validateStartupConfig();
@@ -47,4 +48,10 @@ httpServer.listen(PORT, async () => {
   await testConnection();
   initAPNs({ failFast: startupConfig.isProduction });
   await recoverActiveCallsFromDB(query);
+  createOfflineMonitor({
+    query,
+    intercoms,
+    thresholdMs: parseThresholdMs(process.env.INTERCOM_OFFLINE_ALERT_MINUTES),
+    webhookUrl: process.env.INTERCOM_ALERT_WEBHOOK_URL || null,
+  }).start();
 });

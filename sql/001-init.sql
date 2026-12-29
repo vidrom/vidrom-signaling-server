@@ -114,7 +114,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
         'call-initiated', 'call-accepted', 'call-rejected', 'call-ended',
         'call-unanswered', 'accept-timeout', 'door-open', 'access-code-success',
         'access-code-failure', 'watch-camera-started', 'late-join-ring',
-        'late-join-call-taken', 'ring-skipped-sleep-mode', 'delivery-degraded'
+        'late-join-call-taken', 'ring-skipped-sleep-mode', 'delivery-degraded',
+        'intercom-offline', 'intercom-online'
     )),
     building_id     UUID REFERENCES buildings(id),
     apartment_id    UUID REFERENCES apartments(id),

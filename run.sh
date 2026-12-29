@@ -87,6 +87,14 @@ if [[ -n "${RUNTIME_SECRET_ARN:-}" ]]; then
 	if APN_PRODUCTION_VALUE="$(read_optional_secret_field "$RUNTIME_SECRET_JSON" APN_PRODUCTION apnProduction)"; then
 		export APN_PRODUCTION="$APN_PRODUCTION_VALUE"
 	fi
+
+	if INTERCOM_ALERT_WEBHOOK_VALUE="$(read_optional_secret_field "$RUNTIME_SECRET_JSON" INTERCOM_ALERT_WEBHOOK_URL intercomAlertWebhookUrl)"; then
+		export INTERCOM_ALERT_WEBHOOK_URL="$INTERCOM_ALERT_WEBHOOK_VALUE"
+	fi
+
+	if INTERCOM_OFFLINE_ALERT_VALUE="$(read_optional_secret_field "$RUNTIME_SECRET_JSON" INTERCOM_OFFLINE_ALERT_MINUTES intercomOfflineAlertMinutes)"; then
+		export INTERCOM_OFFLINE_ALERT_MINUTES="$INTERCOM_OFFLINE_ALERT_VALUE"
+	fi
 fi
 
 if [[ -n "${FIREBASE_SERVICE_ACCOUNT_SECRET_ARN:-}" ]]; then

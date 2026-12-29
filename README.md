@@ -75,6 +75,8 @@ Optional runtime tuning:
 - `APN_ENVIRONMENT_FALLBACK` (default `true`): when APNs rejects a VoIP token with `BadDeviceToken`, retry once through the other APNs environment (sandbox ↔ production) before the token is treated as dead. Lets development-signed iOS builds ring against a production server.
 - `STUN_SERVERS`
 - `TWILIO_NTS_TTL_SECONDS`
+- `INTERCOM_OFFLINE_ALERT_MINUTES` (default `5`): an active intercom disconnected this long gets an `intercom-offline` audit event, and an `intercom-online` event when it returns (requires migration `017`).
+- `INTERCOM_ALERT_WEBHOOK_URL`: optional Slack/Teams-compatible incoming webhook that receives the same offline/online messages as `{ "text": ... }`. In production, both are optional fields in the runtime secret.
 
 In local development, the server can fall back to checked-out files when `NODE_ENV` is not `production`:
 
