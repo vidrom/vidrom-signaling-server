@@ -46,6 +46,16 @@ test('sandbox token is retried via sandbox and remembered', async () => {
   assert.deepEqual(sends, ['production:dev', 'sandbox:dev', 'sandbox:dev']);
 });
 
+test('environment-restricted APNs key is retried through the other environment', async () => {
+  const { apns, sends } = loadApns({
+    accepted: { production: [], sandbox: ['dev'] },
+    failure: 'BadEnvironmentKeyInToken',
+  });
+
+  assert.deepEqual(await apns.sendVoipPush('dev', 'Intercom'), { success: true });
+  assert.deepEqual(sends, ['production:dev', 'sandbox:dev']);
+});
+
 test('token rejected by both environments keeps the original reason', async () => {
   const { apns, sends } = loadApns({ accepted: { production: [], sandbox: [] } });
 

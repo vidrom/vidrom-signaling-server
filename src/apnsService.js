@@ -10,8 +10,9 @@ const { summarizeError } = require('./logging');
 
 let provider = null;
 // Provider for the opposite APNs environment. Development-signed builds get
-// sandbox tokens, which the production endpoint rejects with BadDeviceToken
-// (and vice versa), so such tokens are retried here before being treated as dead.
+// sandbox tokens, which the production endpoint rejects with BadDeviceToken.
+// APNs keys restricted to one environment can also return
+// BadEnvironmentKeyInToken, so retry these failures before treating the token as dead.
 let fallbackProvider = null;
 let bundleId = '';
 
@@ -101,7 +102,9 @@ async function sendVoipPush(voipToken, callerName, payloadOverride, ttlSeconds =
   }
 
   const other = first === provider ? fallbackProvider : provider;
-  if (result.reason !== 'BadDeviceToken' || !other) return result;
+  if (!['BadDeviceToken', 'BadEnvironmentKeyInToken'].includes(result.reason) || !other) {
+    return result;
+  }
 
   const retry = await sendWith(other, notification, voipToken);
   if (retry.success) {
